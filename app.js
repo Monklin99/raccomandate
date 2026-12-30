@@ -562,6 +562,19 @@ function conteggi() {
   else { $('#borse').innerHTML = borse(); $('#lista').innerHTML = lista(); $('#ultima').innerHTML = ultimaFoto(); }
   $('#sotto').innerHTML = quante();
 }
+// Passaggi fluidi: la schermata nuova è già al suo posto e si può toccare subito, l'animazione è solo sopra.
+const ORDINE = ['casa', 'percorsi', 'giro', 'tappa', 'posti', 'altro'];
+let mostrata = null; // schermata e fermata viste per ultime: se non cambiano, niente animazione
+function scivola() {
+  const f = vista === 'tappa' ? fermate(pezzi().dentro)[0] : null;
+  const ora = { vista, fermata: f ? luogo(f) : '' }, prima = mostrata;
+  mostrata = ora;
+  if (!prima || (prima.vista === ora.vista && prima.fermata === ora.fermata) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const stessa = prima.vista === ora.vista, verso = !stessa && ORDINE.indexOf(ora.vista) < ORDINE.indexOf(prima.vista) ? -1 : 1;
+  // Da una fermata all'altra i pulsanti in basso restano fermi sotto il pollice.
+  const cosa = stessa ? document.querySelectorAll('#tappa > :not(.barra)') : [$('#vista')];
+  for (const e of cosa) e.animate([{ opacity: 0, transform: `translateX(${verso * 32}px)` }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' });
+}
 function mostra() {
   $('#titolo').textContent = VISTE[vista][0];
   $('#sotto').innerHTML = { posti: bollo(posti.length, 'registrati'), altro: '' }[vista] ?? quante();
@@ -572,6 +585,7 @@ function mostra() {
   if (vista === 'posti') elencoPosti();
   if (vista === 'altro') trovate();
   microfoni($('#vista'));
+  scivola();
 }
 const chiudi = () => $('#foglio').close();
 // Solo a scheda aperta: chiusa, il campo resta nella pagina con la nota della busta di prima.
