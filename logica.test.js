@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps } from './logica.js';
+import { unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
 
 const VIE = ['Via Roma', 'Piazza Roma', 'Via Giuseppe Garibaldi', 'Viale della Libertà', 'Via XX Settembre', 'Via 4 Novembre', 'Via Giuseppe Mazzini'];
 const Z = (vie, frazioni = []) => ({ vie: Object.fromEntries(vie.map((v) => [v, { c: [1, 1], n: {} }])), frazioni });
@@ -46,6 +46,14 @@ test('avvisa solo per i non trovati allo stesso indirizzo', () => {
   const st = [{ id: 1, via: 'Via Roma', civico: '12', esito: 'trasferito' }, { id: 2, via: 'Via Roma', civico: '12', esito: 'assente' }, { id: 3, via: 'Via Roma', civico: '1', esito: 'errato' }];
   assert.deepEqual(avvisi({ id: 9, via: 'VIA ROMA', civico: '12' }, st).map((x) => x.id), [1]);
   assert.equal(chiave('V.le Roma', '3/a'), 'VIALE ROMA|3A');
+});
+test('portiere, deceduto e indirizzo incompleto', () => {
+  const qui = { via: 'Via Roma', civico: '12', comune: 'A', nome: 'Rossi Mario' }, io = { ...qui, id: 9 };
+  const con = (esito) => [{ ...qui, id: 1, esito, quando: 1, gps: { lat: 40, lon: 15, acc: 5 } }];
+  assert.deepEqual(['portiere', 'deceduto', 'incompleto'].map((e) => avvisi(io, con(e)).length), [0, 1, 1]);
+  assert.equal(orari(io, con('portiere')).volte.length, 0); // c'era il portiere, non la persona
+  assert.equal(posizione('Via Roma', '12', {}, con('portiere'), 'A').lat, 40);
+  assert.notEqual(posizione('Via Roma', '12', {}, con('incompleto'), 'A')?.lat, 40);
 });
 test('posti diversi: per nome, per tutti, o solo suggerito', () => {
   const p = [{ id: 'a', via: 'Via Roma', civico: '12', nome: 'Bianchi' }, { id: 'b', via: 'Via Roma', civico: '3', nome: '' }];
@@ -205,4 +213,54 @@ test('percorso: spostare, inserire, gruppi per Google Maps', () => {
   assert.equal(u.searchParams.get('destination'), '40.090000,15.000000');
   assert.equal(new URL(linkMaps(['1,2'])).searchParams.has('origin'), false);
   assert.ok(u.href.length < 2048);
+});
+test('percorso paese per paese', () => {
+  const p = (id, comune, lat) => ({ id, comune, lat, lon: 15 }), paese = (t) => t.comune, ids = (l) => l.map((t) => t.id).join('');
+  // b (Capaccio) sta in mezzo a due buste di Agropoli: il giro più corto andrebbe avanti e indietro.
+  const a = p('a', 'Agropoli', 40.01), b = p('b', 'Capaccio', 40.02), c = p('c', 'Agropoli', 40.03), d = p('d', 'Capaccio', 40.04), z = p('z', 'Trentinara', null);
+  const giro = ordinaPaesi([z, d, c, b, a], { lat: 40, lon: 15 }, paese);
+  assert.deepEqual(blocchi(giro, paese).map((x) => [x.nome, x.da, x.tappe.length]), [['Agropoli', 0, 2], ['Capaccio', 2, 2], ['Trentinara', 4, 1]]);
+  assert.equal(ids(giro).slice(0, 2), 'ac');
+  assert.equal(ordinaPaesi([z, d, c, b, a], null, paese).length, 5);
+  assert.deepEqual(ordinaPaesi([], null, paese), []);
+  assert.equal(ids(inserisciPaese([a, c, b, d], p('x', 'Agropoli', 40.02), null, paese)), 'axcbd');
+  assert.equal(ids(inserisciPaese([a, c, b], p('x', 'Vallo', 40.0), null, paese)), 'acbx');
+  assert.deepEqual(blocchi([a, b, c], paese).map((x) => x.nome), ['Agropoli', 'Capaccio', 'Agropoli']);
+  assert.deepEqual(perPaese([a, b, c], paese).map((x) => [x.nome, ids(x.tappe)]), [['Agropoli', 'ac'], ['Capaccio', 'b']]);
+});
+
+test('stesso palazzo, una fermata', () => {
+  const b = (id, via, civico, altro) => ({ id, via, civico, comune: 'Agropoli', lat: 40, lon: 15, ...altro });
+  const l = [b('a', 'Via Roma', '12', { lat: null, lon: null }), b('x', 'Via Roma', '14'), b('b', 'V. Roma', '12'), b('c', 'VIA ROMA', ' 12 ')];
+  const f = fermate(l);
+  assert.deepEqual(f.map((x) => x.tappe.map((t) => t.id).join('')), ['abc', 'x']);
+  assert.equal(f[0].lat, 40); // la posizione viene dalla prima busta che ce l'ha
+  assert.equal(gruppi(f).at(-1).a, 2);
+  const diverse = (p, q) => assert.notEqual(luogo(p), luogo(q));
+  diverse(b('a', 'Via Roma', '12'), b('b', 'Via Roma', '12', { comune: 'Capaccio' }));
+  diverse(b('a', 'Via Roma', '12'), b('b', 'Via Roma', '12/A'));
+  diverse(b('a', 'Contrada Moio', ''), b('b', 'Contrada Moio', '')); // senza numero: case diverse
+  diverse(b('a', 'Contrada Moio', 'snc'), b('b', 'Contrada Moio', 'SNC'));
+  diverse(b('a', 'Via Roma', '12'), b('b', 'Via Roma', '12', { posto: 'p1' })); // una va portata altrove
+  assert.equal(luogo(b('a', 'Via Roma', '12', { posto: 'p1' })), luogo(b('b', 'Via Verdi', '3', { posto: 'p1' })));
+});
+
+test('salta: prima in fondo al paese, poi al paese dopo', () => {
+  const f = (id, comune) => ({ id, via: 'Via ' + id, civico: '1', comune }), paese = (t) => t.comune, ids = (r) => r.giro.map((t) => t.id).join('');
+  let r = salta([f('a', 'A'), f('b', 'A'), f('c', 'B')], [], paese);
+  assert.deepEqual([ids(r), r.finito], ['bac', false]);
+  r = salta(r.giro, r.saltate, paese);
+  assert.deepEqual([ids(r), r.finito, r.saltate], ['cba', true, []]);
+  r = salta([f('a', 'A')], [], paese); // l'ultima rimasta non sparisce
+  assert.deepEqual([ids(r), r.finito], ['a', true]);
+});
+
+test('orari: solo consegne alla stessa persona, fascia da 3 in su', () => {
+  const alle = (h, altro) => ({ id: `o${h}${Math.random()}`, via: 'Via Roma', civico: '1', comune: 'A', nome: 'Rossi Mario', esito: 'consegnata', quando: new Date(2026, 10, 1 + h % 5, h, 20).getTime(), ...altro });
+  const io = alle(9, { id: 'io' }), due = [alle(12), alle(13)];
+  assert.deepEqual([orari(io, due).volte.length, orari(io, due).solito], [2, null]);
+  assert.deepEqual(orari(io, [...due, alle(9)]).solito, { da: 12, a: 14, n: 2 });
+  assert.equal(orari(io, [alle(8), alle(11), alle(17)]).solito, null); // sparsi: non si inventa una fascia
+  assert.equal(orari(io, [alle(12), alle(12), alle(12)]).volte.length, 1); // tre buste, una visita
+  assert.equal(orari(io, [alle(8, { esito: 'assente' }), alle(8, { nome: 'Bianchi Anna' }), alle(8, { civico: '2' }), alle(8, { posto: 'p' }), io]).volte.length, 0);
 });

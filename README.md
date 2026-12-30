@@ -1,8 +1,14 @@
 # Raccomandate
 
-Per un postino. Due sezioni:
+Per un postino. La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Posti diversi:** destinatari trovati in un posto diverso dall'indirizzo scritto sulla busta (nome, indirizzo scritto, dove, GPS).
 - **Buste:** fotografa le buste e controlla gli indirizzi.
+- **Borsa Oggi / Domani:** in Buste. Le foto vanno nella borsa aperta; "Modifica la borsa" sposta o toglie più buste insieme. Quella di domani diventa di oggi da sola.
+- **Paesi:** elenco e percorso divisi per comune; prima di cambiare paese mostra le buste rimaste lì.
+- **Stesso palazzo:** stessa via, civico e comune = una fermata con un numero solo; ogni busta ha il suo esito. Senza civico restano separate.
+- **Prossima tappa:** "Inizia il giro" mostra una fermata per volta. Salta la rimanda in fondo al paese; "Annulla esito" toglie l'ultimo.
+- **Note sull'indirizzo:** ricompaiono su ogni busta per quel posto; entrano nella copia di sicurezza.
+- **Orari:** ora in cui è stato premuto "Consegnata" per quella persona a quell'indirizzo; da 3 giorni diversi in su la fascia di due ore più frequente. Spariscono se si cancellano le lavorate.
 - **Crea percorso:** mappa con le tappe numerate, partenza a scelta, ordine più corto o spostato a mano, apertura in Google Maps a gruppi di 10. Registra esito, ora e GPS. Se una busta ha un posto diverso registrato, il percorso porta lì.
 
 Il pulsante in alto a destra apre le impostazioni: vie del comune, conteggi e ricerca, copia di sicurezza.
@@ -18,7 +24,7 @@ Il pulsante in alto a destra apre le impostazioni: vie del comune, conteggi e ri
 - Lettura: Tesseract.js 7.0.0 da jsDelivr, poi in copia locale. Il messaggio `ita.special-words` in console è innocuo.
 - Percorso: distanze in linea d'aria, senza sensi unici.
 
-**Grafica:** blu #1e40af e #2563eb, fondo #eff6ff, testo #0f172a, avvisi #9a3412 su #ffedd5; carattere di sistema; pulsanti alti almeno 50 px.
+**Grafica:** giallo #ffb520 con testo scuro #1f2933, fondo #f4f6f8, bordi #667085, verde #166534 e rosso #b91c1c per gli esiti, avvisi #9a3412 su #ffedd5; carattere di sistema; pulsanti alti almeno 50 px. Layout ispirato alle app da postino, senza loghi o icone altrui.
 
 ## Vie della provincia di Salerno
 Impostazioni → **Carica tutta la provincia di Salerno** (una volta sola, con internet). Dati: ANNCSU (Agenzia delle Entrate e Istat) e © OpenStreetMap.

@@ -2,11 +2,14 @@
 
 export const ESITI = {
   consegnata: { nome: 'Consegnata', positivo: true },
-  assente: { nome: 'Assente, lasciato avviso' },
+  portiere: { nome: 'Consegnato al portiere', positivo: true },
+  assente: { nome: 'Assente, lasciato avviso', corto: 'Assente' },
   sconosciuto: { nome: 'Sconosciuto', nonTrovato: true },
   trasferito: { nome: 'Trasferito', nonTrovato: true },
   irreperibile: { nome: 'Irreperibile', nonTrovato: true },
+  deceduto: { nome: 'Deceduto', nonTrovato: true },
   errato: { nome: 'Indirizzo errato', nonTrovato: true },
+  incompleto: { nome: 'Indirizzo incompleto', nonTrovato: true },
   rifiutata: { nome: 'Rifiutata' },
 };
 
@@ -274,7 +277,7 @@ function viaDi(z, via) { // la via con quel nome, anche scritto in altro modo o 
 }
 
 export function posizione(via, civico, zone = {}, storico = [], comune = '') {
-  const visto = civico && storico.findLast((s) => s.gps && !s.posto && s.gps.acc <= 40 && s.esito !== 'errato' && stessoLuogo(s, { via, civico, comune }));
+  const visto = civico && storico.findLast((s) => s.gps && !s.posto && s.gps.acc <= 40 && !['errato', 'incompleto'].includes(s.esito) && stessoLuogo(s, { via, civico, comune }));
   if (visto) return { lat: visto.gps.lat, lon: visto.gps.lon, precisione: 'civico' };
   // Stessa via in più comuni e comune ignoto: meglio non indovinare.
   const con = (comune ? (zone[comune] ? [zone[comune]] : []) : Object.values(zone)).map((z) => viaDi(z, via)).filter(Boolean);
@@ -347,6 +350,56 @@ export function inserisci(giro, t, partenza) {
   }
   return [...giro.slice(0, dove), t, ...giro.slice(dove)];
 }
+// --- Paesi --- paese(t) dice in che paese si va per quella tappa.
+export function perPaese(tappe, paese) { // un gruppo per paese, nell'ordine in cui compaiono
+  const m = new Map();
+  for (const t of tappe) { const p = paese(t); if (!m.has(p)) m.set(p, []); m.get(p).push(t); }
+  return [...m].map(([nome, l]) => ({ nome, tappe: l }));
+}
+export function blocchi(giro, paese) { // tappe di fila nello stesso paese: se si torna indietro il paese compare due volte
+  const l = [];
+  giro.forEach((t, i) => { const nome = paese(t); if (l.at(-1)?.nome !== nome) l.push({ nome, da: i, tappe: [] }); l.at(-1).tappe.push(t); });
+  return l;
+}
+// Finisce un paese prima di passare al più vicino tra quelli rimasti.
+export function ordinaPaesi(tappe, partenza, paese) {
+  const resto = perPaese(tappe, paese), giro = [];
+  let qui = partenza;
+  const lontano = (g) => Math.min(...g.tappe.filter((t) => t.lat != null).map((t) => (qui ? metri(qui, t) : 0))); // senza posizioni: Infinity, va in fondo
+  while (resto.length) {
+    let m = 0;
+    resto.forEach((g, i) => { if (lontano(g) < lontano(resto[m])) m = i; });
+    const l = ordina(resto.splice(m, 1)[0].tappe, qui);
+    giro.push(...l);
+    qui = l.findLast((t) => t.lat != null) || qui;
+  }
+  return giro;
+}
+// Una tappa nuova entra tra quelle del suo paese; un paese nuovo va in fondo.
+export function inserisciPaese(giro, t, partenza, paese) {
+  const b = blocchi(giro, paese).findLast((x) => x.nome === paese(t));
+  if (!b) return [...giro, t];
+  const fine = b.da + b.tappe.length;
+  return [...giro.slice(0, b.da), ...inserisci(b.tappe, t, giro[b.da - 1] || partenza), ...giro.slice(fine)];
+}
+// --- Fermate --- Stesso posto da raggiungere: stessa via, civico e comune. Senza civico non si sa se è lo stesso portone.
+export function luogo(t) {
+  if (t.posto) return t.posto;
+  const n = parole(t.civico || '').join('');
+  return !t.via || !n || /^SNC?$/.test(n) ? t.id : `${chiave(t.via, t.civico)}|${chiave(t.comune)}`;
+}
+// Una fermata è la sua prima busta più l'elenco di tutte. Sta dove compare la prima.
+export function fermate(tappe) {
+  const m = new Map();
+  for (const t of tappe) { const k = luogo(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
+  return [...m.values()].map((l) => { const { lat, lon } = l.find((t) => t.lat != null) || l[0]; return { ...l[0], lat, lon, tappe: l }; });
+}
+// Rimanda la prima fermata in fondo al suo paese. Se lì sono già state saltate tutte, si passa al paese dopo e quelle vanno in fondo al giro.
+export function salta(giro, saltate, paese) {
+  const qui = blocchi(giro, paese)[0].tappe, via = new Set(saltate).add(luogo(giro[0])), n = qui.length;
+  if (qui.every((f) => via.has(luogo(f)))) return { giro: [...giro.slice(n), ...qui], saltate: [], finito: true };
+  return { giro: [...qui.slice(1), qui[0], ...giro.slice(n)], saltate: [...via], finito: false };
+}
 // Google Maps accetta poche fermate per volta. Buste di fila allo stesso punto sono una fermata sola.
 export function gruppi(tappe, fermate = 10) {
   const l = [];
@@ -366,6 +419,20 @@ export const linkMaps = (punti, partenza) => 'https://www.google.com/maps/dir/?'
   ...(punti.length > 1 ? { waypoints: punti.slice(0, -1).join('|') } : {}),
 });
 
+// A che ora quella persona è stata trovata qui, portiere escluso (senza nome: chiunque a questo indirizzo). Il più recente per primo.
+// solito: le due ore con più consegne, solo da 3 in su e se sono più della metà.
+export function orari(tappa, storico) {
+  const volte = storico.filter((s) => s.id !== tappa.id && s.esito === 'consegnata' && stessoLuogo(s, tappa) && (s.posto || '') === (tappa.posto || '')
+    && !(s.nome && tappa.nome && !stessoNome(s.nome, tappa.nome))).map((s) => s.quando).sort((a, b) => b - a)
+    .filter((q, i, l) => !i || new Date(q).toDateString() !== new Date(l[i - 1]).toDateString()); // più buste nella stessa visita: una volta
+  const ore = volte.map((q) => new Date(q).getHours());
+  let solito = null;
+  for (const da of [...new Set(ore)].sort((a, b) => a - b)) {
+    const n = ore.filter((o) => o === da || o === da + 1).length;
+    if (n > (solito?.n || 0)) solito = { da, a: da + 2, n };
+  }
+  return { volte, solito: volte.length >= 3 && solito.n * 2 > volte.length ? solito : null };
+}
 export const avvisi = (tappa, storico) => storico.filter((s) => s.id !== tappa.id && ESITI[s.esito]?.nonTrovato
   && stessoLuogo(s, tappa)
   && !(s.nome && tappa.nome && !stessoNome(s.nome, tappa.nome)));

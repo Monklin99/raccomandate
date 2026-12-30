@@ -1,6 +1,6 @@
 import { leggiBusta, conTesseract } from './lettura.js';
 import { disegna } from './mappa.js';
-import { sposta, inserisci, gruppi, linkMaps, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
+import { sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -26,6 +26,14 @@ if (!zone) { // versione precedente: un comune solo
 const salvaZone = () => usa('altro', 'readwrite', (s) => s.put(zone, 'zone'));
 let posti = (await usa('altro', 'readonly', (s) => s.get('posti'))) || [];
 const salvaPosti = () => usa('altro', 'readwrite', (s) => s.put(posti, 'posti'));
+// Note sull'indirizzo: { via, civico, comune, testo }, valgono per ogni busta di quel posto.
+let note = (await usa('altro', 'readonly', (s) => s.get('note'))) || [];
+const notaDi = (t) => (t.via ? note.find((n) => stessoLuogo(n, t)) : null);
+async function salvaNota(t, testo) {
+  note = note.filter((n) => !stessoLuogo(n, t));
+  if (testo) note.push({ via: t.via, civico: t.civico || '', comune: t.comune || '', testo });
+  await usa('altro', 'readwrite', (s) => s.put(note, 'note'));
+}
 // Partenza scelta ({ nome, lat, lon }; senza nome = dove sono adesso), quando è stato creato il giro, se è stato cambiato a mano.
 const percorso = (await usa('altro', 'readonly', (s) => s.get('percorso'))) || {};
 const salvaPercorso = () => usa('altro', 'readwrite', (s) => s.put(percorso, 'percorso'));
@@ -37,9 +45,16 @@ navigator.storage?.persist?.();
 
 const storico = () => [...tappe.values()].filter((t) => t.esito).sort((a, b) => a.quando - b.quando);
 const aperte = () => [...tappe.values()].filter((t) => !t.esito);
-const pronte = () => aperte().filter((t) => t.stato === 'pronta').sort((a, b) => (a.ordine ?? 1e9) - (b.ordine ?? 1e9) || a.creato - b.creato);
+// t.per = giorno in cui va consegnata. Senza, o già passato, è nella borsa di oggi.
+const domani = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv'); };
+const perDomani = (t) => t.per > oggi();
+let borsa = 'oggi', scelte = null; // scelte: buste spuntate mentre si modifica la borsa
+const qui = () => (vista === 'percorsi' ? borsa : 'oggi');
+const inBorsa = (t, b = qui()) => !!perDomani(t) === (b === 'domani');
+const paese = (t) => postoDi(t)?.comune || t.comune || 'Paese non letto';
+const pronte = (b = 'oggi') => aperte().filter((t) => t.stato === 'pronta' && inBorsa(t, b)).sort((a, b) => (a.ordine ?? 1e9) - (b.ordine ?? 1e9) || a.creato - b.creato);
 // Anche quelle con l'esito già messo: l'indirizzo va letto e controllato lo stesso.
-const daControllare = () => [...tappe.values()].filter((t) => t.stato === 'controllare');
+const daControllare = () => [...tappe.values()].filter((t) => t.stato === 'controllare' && inBorsa(t));
 const inLettura = () => [...tappe.values()].filter((t) => t.stato === 'lettura');
 
 // Dove andare davvero: il posto diverso registrato, se c'è, altrimenti l'indirizzo scritto.
@@ -62,10 +77,13 @@ async function unisci(vecchia, nuova) {
   const primaEsito = vecchia.esito;
   fondi(vecchia, nuova, new Date().setHours(0, 0, 0, 0));
   if (!vecchia.esito) colloca(vecchia, postoDi(vecchia) || postiPer(vecchia, posti, vecchia.nome).certo);
+  // Rifotografata per l'altra borsa: vale l'ultima.
+  const cambia = !vecchia.esito && !!perDomani(vecchia) !== !!perDomani(nuova);
+  if (cambia) { vecchia.per = nuova.per; delete vecchia.ordine; }
   await salva(vecchia); await togli(nuova.id);
   unite.set(nuova.id, vecchia.id);
   if (ultima === nuova.id) ultima = vecchia.id;
-  avvisa(`Codice già presente: unita a quella esistente, nessun doppione.${primaEsito && vecchia.esito === primaEsito ? ` Oggi era già "${ESITI[primaEsito].nome}".` : ''}`);
+  avvisa(`Codice già presente: unita a quella esistente, nessun doppione.${cambia ? ` Ora è nella borsa di ${perDomani(vecchia) ? 'domani' : 'oggi'}.` : ''}${primaEsito && vecchia.esito === primaEsito ? ` Oggi era già "${ESITI[primaEsito].nome}".` : ''}`);
   return vecchia;
 }
 // Codice a barre, se il telefono lo sa leggere (Chrome su Android).
@@ -79,7 +97,7 @@ async function codiceABarre(foto) {
 }
 const postoDi = (t) => posti.find((p) => p.id === t.posto);
 
-let vista = 'percorsi', timer;
+let vista = percorso.inGiro === oggi() ? 'tappa' : 'casa', timer; // dopo Google Maps Android può aver chiuso l'app: si riprende dalla fermata
 function avvisa(testo) {
   const m = $('#msg'); m.textContent = testo; clearTimeout(timer);
   m.hidePopover(); m.showPopover(); // così resta sopra la finestra aperta
@@ -120,7 +138,7 @@ function ritaglia(img, w, h, mirino) {
 let ultima, fotoUltima; // la foto dell'ultima busta resta solo in memoria, per confrontarla mentre si corregge
 async function aggiungi(foto) {
   ultima = crypto.randomUUID(); fotoUltima = foto;
-  await salva({ id: ultima, giorno: oggi(), creato: Date.now(), stato: 'lettura', foto, nome: '', via: '', civico: '', nota: '' });
+  await salva({ id: ultima, giorno: oggi(), per: borsa === 'domani' ? domani() : oggi(), creato: Date.now(), stato: 'lettura', foto, nome: '', via: '', civico: '', nota: '' });
   conteggi(); leggi();
 }
 function caricaScript() {
@@ -216,14 +234,38 @@ function collegaTutto(campi) {
 }
 
 // --- Schermate ---
+const ICONE = {
+  foto: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/>', via: '<path d="M7 4v16l13-8z"/>', busta: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  giro: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7"/>', posto: '<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/>',
+  penna: '<path d="m4 20 1-5L16 4l4 4L9 19zM14 6l4 4"/>', domani: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M9 15h6M13 13l2 2-2 2"/>',
+};
+const icona = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>`;
+const fatteOggi = () => storico().filter((t) => new Date(t.quando).toLocaleDateString('sv') === oggi());
+function avanzamento() {
+  const n = aperte().filter((t) => inBorsa(t, 'oggi')).length, f = fatteOggi().length;
+  return `<div class="carta"><div class="fatto"><strong>${n}</strong><span><b>da consegnare oggi</b><small>${n + f ? (n ? `${f} ${f === 1 ? 'fatta' : 'fatte'} su ${n + f}` : `Finito: ${f} ${f === 1 ? 'fatta' : 'fatte'}`) : 'Fotografa le buste per iniziare'}</small></span></div>
+    ${n + f ? `<progress aria-label="Buste fatte oggi" value="${f}" max="${n + f}"></progress>` : ''}</div>`;
+}
+const senzaVie = () => (Object.keys(zone).length ? '' : '<div class="carta">Prima di fotografare scarica le vie dei comuni dove lavori.<button class="largo" style="margin-top:10px" data-vai="altro">Vai a scaricarle</button></div>');
+function casa() {
+  const domani = aperte().filter((t) => inBorsa(t, 'domani')).length;
+  const riquadro = (azione, i, nome) => `<button ${azione}>${icona(i)}<span>${nome}</span></button>`;
+  return `${avanzamento()}${senzaVie()}${incerte(daControllare().length)}
+    <button class="pieno largo foto" data-a="fotografa">${icona('foto')}Fotografa le buste</button>
+    <div class="riquadri">${riquadro('data-a="vaiGiro"', 'via', `${iniziato() && pezzi().dentro.length ? 'Riprendi' : 'Inizia'} il giro`)}${riquadro('data-a="apriBorsa" data-b="oggi"', 'busta', 'Buste di oggi')}
+      ${riquadro('data-vai="giro"', 'giro', 'Crea percorso')}${riquadro('data-vai="posti"', 'posto', 'Posti diversi')}
+      ${riquadro('data-a="scriviOggi"', 'penna', 'Scrivi a mano')}${riquadro('data-a="apriBorsa" data-b="domani"', 'domani', `Borsa di domani${domani ? ` (${domani})` : ''}`)}</div>`;
+}
 const VISTE = {
+  casa: ['Raccomandate', () => `<div id="casa">${casa()}</div>`],
   posti: ['Posti diversi', () => `
     <button class="pieno largo" data-a="nuovoPosto" style="min-height:68px;font-size:19px">Aggiungi un posto diverso</button>
     <p class="tenue">Destinatari che hai trovato in un posto diverso dall'indirizzo scritto sulla busta.</p>
     <label for="cercaposto">Cerca</label><input id="cercaposto" type="search" autocomplete="off"><div id="elencoposti"></div>`],
+  tappa: ['Prossima tappa', () => tappaOra()],
   giro: ['Crea percorso', () => '<div id="mappa"></div><div id="giro"></div>'],
-  percorsi: ['Buste', () => `
-    ${Object.keys(zone).length ? '' : '<div class="carta">Prima di fotografare scarica le vie dei comuni dove lavori.<button class="largo" style="margin-top:10px" data-vai="altro">Vai a scaricarle</button></div>'}
+  percorsi: ['Buste', () => `<div id="borse"></div>
+    ${senzaVie()}
     ${flusso ? '<div class="mira"><video autoplay playsinline muted></video><i></i></div><p class="tenue">Metti nel riquadro nome e indirizzo del destinatario, non il mittente.</p><button class="pieno largo" data-a="scatta" style="min-height:76px;font-size:20px">Scatta</button><button class="largo" style="margin-top:8px" data-a="spegni">Ho finito le foto</button>'
     : '<button class="pieno largo" data-a="accendi" style="min-height:68px;font-size:19px">Fotografa le buste</button>'}
     <div id="ultima"></div>
@@ -247,7 +289,7 @@ const VISTE = {
 };
 const indirizzo = (t) => (t.via ? `${esc(t.via)} ${esc(t.civico)}${t.comune ? `, ${esc(t.comune)}` : ''}` : t.stato === 'lettura' ? 'Leggo l\'indirizzo…' : 'Indirizzo non letto');
 // La lettura dura anche 15-20 secondi: senza qualcosa che si muove l'app sembra bloccata.
-const attesa = (t) => (t.stato === 'lettura' ? '<progress aria-label="Lettura della busta in corso" style="display:block;width:100%;height:12px;margin:8px 0;accent-color:#2563eb"></progress><small class="tenue">Ci vogliono circa 20 secondi. Intanto puoi fotografare la prossima.</small><br>' : '');
+const attesa = (t) => (t.stato === 'lettura' ? '<progress aria-label="Lettura della busta in corso" style="display:block;width:100%;height:12px;margin:8px 0"></progress><small class="tenue">Ci vogliono circa 20 secondi. Intanto puoi fotografare la prossima.</small><br>' : '');
 function ultimaFoto() {
   const t = tappe.get(ultima), e = t && ESITI[t.esito];
   if (!t) return '';
@@ -265,47 +307,144 @@ const DA_CANCELLARE = {
 const daProvincia = () => Object.values(zone).filter((z) => z.provincia);
 const conta = (l) => { const v = l.flatMap((z) => Object.values(z.vie)).filter((x) => !x.ora); return `${v.length.toLocaleString('it-IT')} vie, ${v.reduce((n, x) => n + quanti(x), 0).toLocaleString('it-IT')} civici`; };
 const incerte = (n) => (n ? `<button class="largo" data-a="controlla" style="margin-bottom:8px">Controlla i dati incerti (${n})</button>` : '');
-function lista() {
-  const p = pronte(), st = storico(), n = daControllare().length, l = inLettura().length;
-  return `<div class="carta"><b>${p.length}</b> pronte, <b>${l}</b> in lettura, <b>${n}</b> da controllare</div>
-    ${incerte(n)}
-    ${aperte().length ? '<button class="pieno largo" data-vai="giro">Ho finito: crea percorso</button>' : ''}
-    ${p.map((t) => riga(t, 0, st)).join('')}`;
+const borse = () => `<div class="riga" role="group" aria-label="Borsa">${['oggi', 'domani'].map((b) => `<button class="${b === borsa ? 'pieno' : ''}" aria-pressed="${b === borsa}" data-a="borsa" data-b="${b}">${b === 'oggi' ? 'Oggi' : 'Domani'} (${aperte().filter((t) => inBorsa(t, b)).length})</button>`).join('')}</div>`;
+const chiusi = new Set(); // paesi richiusi nell'elenco
+document.addEventListener('toggle', (e) => { const p = e.target.dataset?.paese; if (p) chiusi[e.target.open ? 'delete' : 'add'](p); }, true);
+const incerteQui = (nome) => { const n = daControllare().filter((t) => !t.esito && paese(t) === nome).length; return n ? `<small class="tenue">più ${n} da controllare</small>` : ''; };
+const alfabetico = (l) => l.sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
+// Numero sulla scheda: la fermata del giro, uguale a quello della mappa. Senza giro si conta in fila; le aggiunte dopo restano senza.
+function numeri(gruppi) {
+  const giri = borsa === 'oggi' ? fermate(pezzi().dentro) : [];
+  return new Map(giri.length ? giri.flatMap((f, i) => f.tappe.map((t) => [t.id, i + 1])) : gruppi.flatMap((g) => g.tappe).map((t, i) => [t.id, i + 1]));
 }
+function lista() {
+  const p = pronte(borsa), st = storico(), n = daControllare().length, l = inLettura().filter((t) => inBorsa(t)).length, tutte = aperte().filter((t) => inBorsa(t));
+  if (scelte) return modificaLista(tutte);
+  const gruppi = alfabetico(perPaese(p, paese)), num = numeri(gruppi);
+  return `${borsa === 'oggi' ? avanzamento() : ''}<div class="carta"><b>${p.length}</b> pronte, <b>${l}</b> in lettura, <b>${n}</b> da controllare${borsa === 'domani' ? '<br><small class="tenue">Domani passano da sole nella borsa di oggi.</small>' : ''}</div>
+    ${incerte(n)}
+    ${tutte.length && borsa === 'oggi' ? '<button class="pieno largo" data-vai="giro">Ho finito: crea percorso</button>' : ''}
+    ${tutte.length ? '<button class="largo" style="margin-top:8px" data-a="modificaBorsa">Modifica la borsa</button>' : ''}
+    ${gruppi.map((g) => `<details data-paese="${esc(g.nome)}" ${chiusi.has(g.nome) ? '' : 'open'}><summary>${esc(g.nome)} <span class="num">${g.tappe.length}</span>${incerteQui(g.nome)}</summary>${g.tappe.map((t) => riga(t, num.get(t.id), st)).join('')}</details>`).join('')}`;
+}
+function modificaLista(l) {
+  const ids = new Set(l.map((t) => t.id));
+  for (const id of scelte) if (!ids.has(id)) scelte.delete(id); // unite o lavorate nel frattempo
+  const altra = borsa === 'oggi' ? 'domani' : 'oggi', n = scelte.size;
+  return `<h2>Modifica la borsa di ${borsa}</h2>${alfabetico(perPaese(l, paese)).map((g) => `<fieldset><legend>${esc(g.nome)} (${g.tappe.length})</legend>
+      <label class="spunta"><input type="checkbox" data-gruppo ${g.tappe.every((t) => scelte.has(t.id)) ? 'checked' : ''}><b>Tutte</b></label>
+      ${g.tappe.map((t) => `<label class="spunta"><input type="checkbox" value="${t.id}" ${scelte.has(t.id) ? 'checked' : ''}><span>${indirizzo(t)}<small class="tenue">${esc([t.nome, t.codice].filter(Boolean).join(', '))}</small></span></label>`).join('')}</fieldset>`).join('')}
+    <div class="barra"><b id="quante" role="status">${n} scelte</b><div class="riga"><button class="pieno" data-a="spostaBorsa" ${n ? '' : 'disabled'}>Sposta a ${altra}</button><button class="no" data-a="togliBorsa" ${n ? '' : 'disabled'}>Togli</button><button data-a="fineBorsa">Fine</button></div></div>`;
+}
+document.addEventListener('change', (e) => {
+  const c = e.target, f = scelte && c.closest('#lista fieldset');
+  if (!f) return;
+  const una = [...f.querySelectorAll('input[value]')], tutte = f.querySelector('[data-gruppo]');
+  if (c === tutte) una.forEach((x) => { x.checked = c.checked; });
+  una.forEach((x) => scelte[x.checked ? 'add' : 'delete'](x.value));
+  tutte.checked = una.every((x) => x.checked);
+  $('#quante').textContent = `${scelte.size} scelte`;
+  document.querySelectorAll('.barra [data-a=spostaBorsa],.barra [data-a=togliBorsa]').forEach((b) => { b.disabled = !scelte.size; });
+});
 // --- Percorso ---
 const pezzi = () => { const p = pronte(); return { dentro: p.filter((t) => t.ordine != null), nuove: p.filter((t) => t.ordine == null) }; };
 const nomePartenza = () => percorso.partenza?.nome || 'dove sono adesso';
 // A giro iniziato la partenza scelta non conta più: si continua da dove si è.
 const iniziato = () => [...tappe.values()].some((t) => t.esito && t.ordine != null && t.quando > (percorso.creato || 0));
 function giro() {
-  const st = storico(), n = daControllare().length, l = inLettura().length, { dentro, nuove } = pezzi();
-  const fatte = st.filter((t) => new Date(t.quando).toLocaleDateString('sv') === oggi()).reverse();
+  const st = storico(), n = daControllare().length, l = inLettura().filter((t) => inBorsa(t)).length, { dentro, nuove } = pezzi();
+  const fatte = fatteOggi().reverse();
   if (scegliPunto) return '<div class="carta"><b>Tocca sulla mappa il punto di partenza.</b><button class="largo" style="margin-top:10px" data-a="annullaPunto">Annulla</button></div>';
-  const g = gruppi(dentro, FERMATE), senza = dentro.filter((t) => t.lat == null).length;
+  const giri = fermate(dentro), paesi = blocchi(giri, paese), g = paesi.flatMap((b) => gruppi(b.tappe, FERMATE).map((x) => ({ ...x, da: x.da + b.da, a: x.a + b.da, nome: b.nome }))), senza = giri.filter((f) => f.lat == null).length, tutte = giri.length + fermate(nuove).length;
   return `${l ? `<div class="carta">Buste ancora in lettura: ${l}. Aspetta che finiscano.</div>` : ''}
     ${n ? `<div class="carta">${n === 1 ? '1 busta resta' : `${n} buste restano`} fuori dal percorso finché non controlli i dati.</div>${incerte(n)}` : ''}
+    ${dentro.length ? `<button class="pieno largo" style="min-height:68px;font-size:19px;margin-bottom:8px" data-a="iniziaGiro">${iniziato() ? 'Riprendi' : 'Inizia'} il giro</button>` : ''}
     ${dentro.length + nuove.length ? `<button class="largo parti" data-a="partenza"><span class="num via" aria-hidden="true">P</span><span><small>Parto da</small><b>${esc(nomePartenza())}</b></span><span class="cambia">Cambia</span></button>
-    <button class="${dentro.length ? '' : 'pieno '}largo" data-a="ordina">${dentro.length ? 'Ricrea il percorso più corto' : 'Crea il percorso'} (${dentro.length + nuove.length})</button>` : ''}
-    ${!aperte().length ? '<div class="carta">Non ci sono buste da consegnare. Inseriscile prima in Buste.<button class="largo" style="margin-top:10px" data-vai="percorsi">Vai a Buste</button></div>' : ''}
+    <button class="${dentro.length ? '' : 'pieno '}largo" data-a="ordina">${dentro.length ? 'Ricrea il percorso più corto' : 'Crea il percorso'} (${tutte === 1 ? '1 fermata' : `${tutte} fermate`})</button>` : ''}
+    ${!aperte().some((t) => inBorsa(t)) ? '<div class="carta">Non ci sono buste da consegnare oggi. Inseriscile prima in Buste.<button class="largo" style="margin-top:10px" data-vai="percorsi">Vai a Buste</button></div>' : ''}
     ${g.length ? `<h2>Apri in Google Maps</h2>${g.length > 1 ? `<p class="tenue" style="margin:0 0 8px">Google Maps prende al massimo ${FERMATE} fermate per volta: finito un gruppo, apri il successivo.</p>` : ''}
-      <div class="gruppi">${g.map((x, i) => `<a class="btn ${i ? '' : 'pieno'}" target="_blank" rel="noopener" href="${esc(linkMaps(x.punti, i || iniziato() || !percorso.partenza?.nome ? null : percorso.partenza))}">${x.da === x.a ? `Tappa ${x.da}` : `Tappe ${x.da}-${x.a}`}</a>`).join('')}</div>
+      <div class="gruppi">${g.map((x, i) => `<a class="btn" target="_blank" rel="noopener" href="${esc(linkMaps(x.punti, i || iniziato() || !percorso.partenza?.nome ? null : percorso.partenza))}"><span>${esc(x.nome)}<br>${x.da === x.a ? `Tappa ${x.da}` : `Tappe ${x.da}-${x.a}`}</span></a>`).join('')}</div>
       ${senza ? `<p class="avviso">${senza === 1 ? '1 tappa non ha' : `${senza} tappe non hanno`} una posizione: in Google Maps non c'è.</p>` : ''}` : ''}
     ${nuove.length ? `<h2>${dentro.length ? 'Aggiunte dopo' : 'Da mettere in ordine'}</h2>${dentro.length ? `<button class="pieno largo" data-a="aggiungiAlGiro">Metti nel giro senza cambiare l'ordine (${nuove.length})</button>` : ''}${nuove.map((t) => riga(t, 0, st)).join('')}` : ''}
     ${dentro.length ? `<h2>Il tuo giro</h2><p class="tenue" style="margin:0">Per spostare una tappa trascina la maniglia a destra, oppure toccala per scegliere il numero.</p>
-      <div id="tappe">${dentro.map((t, i) => `<div class="rt" data-id="${t.id}">${riga(t, i + 1, st)}<button class="maniglia" data-a="sposta" data-id="${t.id}" aria-label="Sposta la tappa ${i + 1}"><svg class="i" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button></div>`).join('')}</div>` : ''}
+      <div id="tappe">${paesi.map((b) => { const buste = b.tappe.flatMap((f) => f.tappe); return `<h3>${esc(b.nome)} <span class="num">${buste.length}</span>${b.tappe.length < buste.length ? `<small class="tenue">in ${b.tappe.length === 1 ? '1 fermata' : `${b.tappe.length} fermate`}</small>` : ''}${fuori(b.nome, buste)}</h3>${b.tappe.map((f, k) => rigaFermata(f, b.da + k, st)).join('')}`; }).join('')}</div>` : ''}
     ${fatte.length ? `<h2>Fatte oggi</h2>${fatte.map((t) => riga(t)).join('')}` : ''}`;
+}
+const mostraNota = (t) => { const n = notaDi(t); return n ? `<span class="avviso notaposto">Nota sull'indirizzo: ${esc(n.testo)}</span>` : ''; };
+function mostraOrari(t) {
+  const { volte, solito } = orari(t, storico());
+  if (!volte.length) return '';
+  const ora = (q) => new Date(q).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return `<span class="orari">${solito ? `<b>Di solito c'è tra le ${solito.da} e le ${solito.a}</b> (${solito.n} volte su ${volte.length})<br>` : ''}Consegnata qui: ${volte.slice(0, 3).map(ora).join('; ')}</span>`;
+}
+function moduloNota(t) {
+  const f = $('#foglio'), n = notaDi(t);
+  delete f.dataset.id;
+  f.innerHTML = `<h2 style="margin-top:0">Nota sull'indirizzo</h2><b>${indirizzo(t)}</b>
+    ${t.civico ? '' : '<span class="avviso">Senza numero civico: la nota comparirà su tutte le buste di questa via senza numero.</span>'}
+    <form><label for="nota">Cosa ricordare qui</label><input id="nota" autocomplete="off" value="${esc(n?.testo)}" placeholder="Es. citofono rotto, suonare al vicino, cane">
+    <p class="tenue" style="margin:4px 0">Ricompare su ogni busta per questo indirizzo.${n ? ' Per toglierla svuota il campo.' : ''}</p>
+    <button class="pieno largo">Salva</button><button type="button" class="largo" style="margin-top:8px" data-a="tornaScheda" data-id="${t.id}">Indietro</button></form>`;
+  microfoni(f);
+  f.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const testo = $('#nota').value.trim();
+    await salvaNota(t, testo);
+    AZIONI.tornaScheda({ id: t.id });
+    avvisa(testo ? 'Nota salvata per questo indirizzo.' : 'Nota sull\'indirizzo tolta.');
+  };
+  if (!f.open) f.showModal(); f.scrollTop = 0;
+}
+const linkNaviga = (t) => linkMaps([`${t.lat},${t.lon}`]);
+// --- Prossima tappa: una fermata per volta, pulsanti sotto il pollice ---
+let scelta = null, fatta = null, arrivo = null; // busta toccata nel palazzo, ultimo esito (per annullarlo), avviso "paese finito"
+function tappaOra() {
+  const giri = fermate(pezzi().dentro), f = giri[0], u = tappe.get(fatta);
+  const ultimo = u?.esito ? '<button data-a="annullaUltimo">Annulla esito</button>' : '';
+  if (!f) {
+    const resta = aperte().filter((t) => inBorsa(t)).length;
+    return `<div id="tappa"><h2 class="grande">Giro finito</h2>${resta ? `<span class="avviso">${resta === 1 ? '1 busta di oggi è rimasta' : `${resta} buste di oggi sono rimaste`} fuori dal giro.</span>` : '<p>Nessuna busta di oggi da consegnare.</p>'}
+      <div class="barra"><div class="riga">${ultimo}</div><button class="pieno largo" data-a="esciGiro">Torna al percorso</button></div></div>`;
+  }
+  const t = f.tappe.find((x) => x.id === scelta) || f.tappe[0], n = f.tappe.length, posto = postoDi(t), st = storico();
+  const fuoriGiro = aperte().filter((x) => luogo(x) === luogo(t) && !f.tappe.includes(x)).length, forse = posto ? 0 : postiPer(t, posti).possibili.length;
+  return `<div id="tappa"><div class="riga su"><button data-a="esciGiro">Esci</button>${ultimo}<button data-a="salta">Salta</button></div>
+    ${arrivo?.id === f.id ? `<span class="altrove" role="status">${esc(arrivo.testo)}</span>` : ''}
+    <p class="tenue">${giri.length === 1 ? 'Ultima fermata' : `Restano ${giri.length} fermate`}, ${esc(paese(f))}</p>
+    <h2 class="grande">${posto ? esc(posto.dove) : `${esc(t.via)} ${esc(t.civico)}`}</h2>
+    ${posto ? `<p class="tenue">Sulla busta: ${indirizzo(t)}</p>` : ''}
+    ${t.lat == null ? '<span class="avviso">Via non in mappa: Naviga non c\'è.</span>' : t.precisione === 'via' || t.precisione === 'vicino' ? '<p class="tenue">Posizione stimata</p>' : ''}
+    ${mostraNota(t)}${mostraOrari(t)}
+    ${fuoriGiro ? `<span class="avviso">Qui hai ${fuoriGiro === 1 ? 'un\'altra busta' : `altre ${fuoriGiro} buste`} fuori dal giro.</span>` : ''}
+    ${n > 1 ? `<h3>${n} buste qui: tocca quella che hai in mano</h3>` : ''}
+    ${f.tappe.map((x) => `<${n > 1 ? `button aria-pressed="${x === t}" data-a="scegli" data-id="${x.id}"` : 'div'} class="destinatario"><b>${esc(x.nome || 'Nome non letto')}</b>${x.codice ? `<small>Codice ${esc(x.codice)}</small>` : ''}${x.nota ? `<small>${esc(x.nota)}</small>` : ''}${precedenti(x)}${avvisi(x, st).slice(-1).map((a) => `<span class="avviso">Già "${ESITI[a.esito].nome}" il ${dataOra(a.quando)}</span>`).join('')}</${n > 1 ? 'button' : 'div'}>`).join('')}
+    ${forse ? '<span class="avviso">Qui qualcuno è stato trovato altrove: premi Altro per vedere chi.</span>' : ''}
+    <div class="barra">
+      ${n > 1 ? `<small class="tenue">Esito per ${esc(t.nome || 'la busta scelta')}</small>` : ''}
+      <div class="riga">${t.lat != null ? `<a class="btn pieno" target="_blank" rel="noopener" href="${esc(linkNaviga(t))}">Naviga</a>` : ''}<button data-a="altro" data-id="${t.id}">Altro</button></div>
+      <div class="riga">${[['assente', 'Assente'], ['sconosciuto', 'Sconosciuto']].map(([k, nome]) => `<button class="no" data-a="esito" data-e="${k}" data-id="${t.id}">${nome}</button>`).join('')}</div>
+      <button class="ok largo" data-a="esito" data-e="consegnata" data-id="${t.id}">Consegnata</button></div></div>`;
+}
+function rigaFermata(f, i, st) {
+  const n = f.tappe.length, posto = postoDi(f);
+  return `<div class="rt" data-id="${f.id}">${n === 1 ? riga(f.tappe[0], i + 1, st) : `<div class="palazzo"><div class="testa"><span class="num">${i + 1}</span><span><b>${posto ? esc(posto.dove) : indirizzo(f)}</b><small class="tenue">${n} buste, una fermata</small>${posto ? '' : mostraNota(f)}</span></div>${f.tappe.map((t) => riga(t, 0, st, !posto)).join('')}</div>`}<button class="maniglia" data-a="sposta" data-id="${f.id}" aria-label="Sposta la tappa ${i + 1}"><svg class="i" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button></div>`;
+}
+// Buste dello stesso paese che il giro non mostra: da controllare, aggiunte dopo, borsa di domani.
+function fuori(nome, dentro) {
+  const n = aperte().filter((t) => paese(t) === nome && !dentro.includes(t) && !(t.stato === 'pronta' && t.ordine != null && !perDomani(t))).length;
+  return n ? `<small class="avviso">${n === 1 ? 'Un\'altra busta' : `Altre ${n} buste`} qui, fuori dal giro</small>` : '';
 }
 function mostraGiro() {
   $('#giro').innerHTML = giro();
   const { dentro, nuove } = pezzi(), casa = $('#mappa');
-  const punti = [...dentro.map((t, i) => ({ t, n: i + 1 })), ...nuove.map((t) => ({ t }))].filter(({ t }) => t.lat != null)
-    .map(({ t, n }) => ({ n, id: t.id, lat: t.lat, lon: t.lon, descrizione: `${t.via} ${t.civico}` }));
+  const punti = [...fermate(dentro).map((t, i) => ({ t, n: i + 1 })), ...nuove.map((t) => ({ t }))].filter(({ t }) => t.lat != null)
+    .map(({ t, n }) => ({ n, id: t.id, lat: t.lat, lon: t.lon, descrizione: `${t.via} ${t.civico}${t.tappe?.length > 1 ? `, ${t.tappe.length} buste` : ''}` }));
   casa.hidden = !punti.length;
   if (!punti.length) return;
   const parte = percorso.partenza?.lat != null && !iniziato() ? percorso.partenza : null;
   disegna(casa, punti, parte, {
     linea: dentro.length > 0 && !nuove.length,
-    apri(id) { if (scegliPunto) return; fila = dentro.map((t) => t.id); scheda(tappe.get(id)); },
+    apri(id) { if (scegliPunto) return; fila = fermate(dentro).flatMap((f) => f.tappe.map((t) => t.id)); scheda(tappe.get(id)); },
     tocca(p) { if (scegliPunto) { scegliPunto = false; parti({ nome: 'punto scelto sulla mappa', ...p }); } },
   }).catch(() => { casa.innerHTML = '<div class="carta">La mappa si vede solo con internet. L\'elenco funziona lo stesso.</div>'; });
 }
@@ -314,7 +453,7 @@ async function parti(p) {
   avvisa(pezzi().dentro.length ? 'Partenza cambiata. L\'ordine è rimasto uguale: premi Ricrea per rifarlo da qui.' : 'Partenza scelta. Ora crea il percorso.');
 }
 function moduloPartenza() {
-  const f = $('#foglio'), { dentro, nuove } = pezzi(), l = [...dentro, ...nuove].filter((t) => t.lat != null);
+  const f = $('#foglio'), { dentro, nuove } = pezzi(), giri = fermate(dentro), l = [...giri, ...fermate(nuove)].filter((t) => t.lat != null);
   delete f.dataset.id;
   f.innerHTML = `<h2 style="margin-top:0">Da dove parti?</h2>
     <button class="pieno largo" data-a="partiQui">Da dove sono adesso</button>
@@ -324,7 +463,7 @@ function moduloPartenza() {
     <label for="pciv">Numero civico</label><input id="pciv" autocomplete="off">
     <label for="pcom">Comune</label><input id="pcom" list="comuni" required autocomplete="off">
     <button class="largo" style="margin-top:14px">Parti da questo indirizzo</button></form>
-    ${l.length ? `<h2>Da una tappa</h2><label for="ptappa">Tappa</label><select id="ptappa">${l.map((t) => `<option value="${t.id}">${t.ordine != null ? `${dentro.indexOf(t) + 1}. ` : ''}${indirizzo(t)}</option>`).join('')}</select>
+    ${l.length ? `<h2>Da una tappa</h2><label for="ptappa">Tappa</label><select id="ptappa">${l.map((t) => `<option value="${t.id}">${t.ordine != null ? `${giri.indexOf(t) + 1}. ` : ''}${indirizzo(t)}</option>`).join('')}</select>
     <button class="largo" style="margin-top:8px" data-a="partiTappa">Parti da questa tappa</button>` : ''}
     <button class="largo" style="margin-top:16px" data-a="chiudi">Chiudi</button>`;
   microfoni(f);
@@ -336,13 +475,14 @@ function moduloPartenza() {
   };
   if (!f.open) f.showModal(); f.scrollTop = 0;
 }
-async function riordina(l) {
+async function riordina(giri) {
+  const l = giri.flatMap((f) => f.tappe);
   l.forEach((t, i) => { t.ordine = i; });
   await usa('tappe', 'readwrite', (s) => { l.forEach((t) => s.put(t)); });
 }
 async function spostata(l) { percorso.aMano = true; await riordina(l); await salvaPercorso(); }
 function moduloSposta(id) {
-  const f = $('#foglio'), { dentro } = pezzi(), i = dentro.findIndex((t) => t.id === id);
+  const f = $('#foglio'), dentro = fermate(pezzi().dentro), i = dentro.findIndex((t) => t.id === id);
   if (i < 0) return;
   delete f.dataset.id;
   f.innerHTML = `<h2 style="margin-top:0">Sposta la tappa ${i + 1}</h2><b>${indirizzo(dentro[i])}</b>
@@ -379,7 +519,7 @@ document.addEventListener('pointerdown', (e) => {
     presa = null;
     if (!mossa) return;
     lasciata = Date.now();
-    if (x.type === 'pointerup') await spostata([...$('#tappe').children].map((q) => tappe.get(q.dataset.id)).filter(Boolean));
+    if (x.type === 'pointerup') { const giri = new Map(fermate(pezzi().dentro).map((f) => [f.id, f])); await spostata([...$('#tappe').children].map((q) => giri.get(q.dataset.id)).filter(Boolean)); }
     mostraGiro();
   };
   m.addEventListener('pointermove', segui); m.addEventListener('pointerup', fine); m.addEventListener('pointercancel', fine);
@@ -393,12 +533,12 @@ function elencoPosti() {
     <small>${new Date(p.quando).toLocaleDateString('it-IT')}${p.lat != null ? (p.precisione && p.precisione !== 'civico' ? ', posizione stimata' : ', posizione salvata') : ', senza posizione'}</small></span></button>`).join('')
     || `<div class="carta">${q ? 'Nessun risultato.' : 'Ancora nessun posto registrato.'}</div>`;
 }
-function riga(t, n, st) {
+function riga(t, n, st, breve) { // breve: l'indirizzo è già scritto sopra
   const a = st ? avvisi(t, st) : [], ultimo = a.at(-1), e = ESITI[t.esito], posto = postoDi(t);
   const forse = st && !posto ? postiPer(t, posti).possibili.length : 0;
   const dubbio = { vicino: 'Posizione stimata dal civico vicino', via: 'Posizione stimata: centro della via', nessuna: 'Via non in mappa: messa in fondo' }[t.precisione];
-  return `<button class="tappa" data-a="apri" data-id="${t.id}">${n ? `<span class="num">${n}</span>` : ''}<span><b>${indirizzo(t)}</b>${t.nome ? `<span class="chi">${esc(t.nome)}</span>` : st ? '<small>Nome non letto</small><br>' : ''}${t.codice ? `<small>Codice ${esc(t.codice)}</small><br>` : ''}${precedenti(t)}
-    ${posto ? `<span class="altrove">Vai a: ${esc(posto.dove)}${posto.nome ? ` (${esc(posto.nome)})` : ''}</span>` : ''}${forse ? '<span class="avviso">Qui qualcuno è stato trovato altrove: tocca per vedere chi</span>' : ''}
+  return `<button class="tappa" data-a="apri" data-id="${t.id}">${n ? `<span class="num">${n}</span>` : ''}<span>${breve ? '' : `<b>${indirizzo(t)}</b>`}${t.nome ? `<span class="chi">${esc(t.nome)}</span>` : st ? '<small>Nome non letto</small><br>' : ''}${t.codice ? `<small>Codice ${esc(t.codice)}</small><br>` : ''}${precedenti(t)}
+    ${posto ? `<span class="altrove">Vai a: ${esc(posto.dove)}${posto.nome ? ` (${esc(posto.nome)})` : ''}</span>` : ''}${st && !breve ? mostraNota(t) : ''}${forse ? '<span class="avviso">Qui qualcuno è stato trovato altrove: tocca per vedere chi</span>' : ''}
     ${t.nota ? `<small>${esc(t.nota)}</small><br>` : ''}${e ? `<span class="${e.positivo ? 'pos' : 'neg'}">${e.nome}</span> <small>${dataOra(t.quando)}${t.gps ? ', GPS ±' + t.gps.acc + ' m' : ', senza GPS'}</small>` : dubbio ? `<small>${dubbio}</small>` : ''}
     ${ultimo ? `<span class="avviso">Già "${ESITI[ultimo.esito].nome}" il ${new Date(ultimo.quando).toLocaleDateString('it-IT')}${ultimo.nota ? ': ' + esc(ultimo.nota) : ''}${a.length > 1 ? ` (${a.length} volte)` : ''}</span>` : ''}</span></button>`;
 }
@@ -413,32 +553,62 @@ function trovate() {
   const l = storico().reverse().filter((t) => `${t.codice || ''} ${t.nome || ''} ${t.via} ${t.civico} ${t.comune || ''} ${t.nota} ${ESITI[t.esito].nome}`.toLowerCase().includes(q));
   $('#trovate').innerHTML = l.slice(0, 50).map((t) => riga(t)).join('') || '<p class="tenue">Nessun risultato.</p>';
 }
+const bollo = (n, testo) => `${n}<span class="sr"> ${testo}</span>`;
+const quante = () => bollo(aperte().filter((t) => inBorsa(t)).length, `da consegnare ${qui()}`);
 function conteggi() {
-  if (presa || $('#foglio').open || !['percorsi', 'giro'].includes(vista)) return;
+  if (presa || $('#foglio').open || !['casa', 'percorsi', 'giro'].includes(vista)) return;
   if (vista === 'giro') mostraGiro();
-  else { $('#lista').innerHTML = lista(); $('#ultima').innerHTML = ultimaFoto(); }
-  $('#sotto').textContent = `${aperte().length} da consegnare`;
+  else if (vista === 'casa') $('#casa').innerHTML = casa();
+  else { $('#borse').innerHTML = borse(); $('#lista').innerHTML = lista(); $('#ultima').innerHTML = ultimaFoto(); }
+  $('#sotto').innerHTML = quante();
 }
 function mostra() {
   $('#titolo').textContent = VISTE[vista][0];
-  $('#sotto').textContent = { posti: `${posti.length} registrati`, altro: '' }[vista] ?? `${aperte().length} da consegnare`;
+  $('#sotto').innerHTML = { posti: bollo(posti.length, 'registrati'), altro: '' }[vista] ?? quante();
   $('#vista').innerHTML = VISTE[vista][1]();
   document.querySelectorAll('nav button, header button').forEach((b) => (b.dataset.vai === vista ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   if (vista === 'giro') mostraGiro();
-  if (vista === 'percorsi') { $('#lista').innerHTML = lista(); $('#ultima').innerHTML = ultimaFoto(); if (flusso) $('video').srcObject = flusso; }
+  if (vista === 'percorsi') { $('#borse').innerHTML = borse(); $('#lista').innerHTML = lista(); $('#ultima').innerHTML = ultimaFoto(); if (flusso) $('video').srcObject = flusso; }
   if (vista === 'posti') elencoPosti();
   if (vista === 'altro') trovate();
   microfoni($('#vista'));
 }
 const chiudi = () => $('#foglio').close();
+// Solo a scheda aperta: chiusa, il campo resta nella pagina con la nota della busta di prima.
+const notaAperta = () => $('#foglio[open] #nota')?.value.trim();
 // Buste da scorrere senza tornare all'elenco: 'controlla' oppure gli id nell'ordine mostrato.
 let fila = [], cambiata = 0;
 function avanti(id) {
+  if (vista === 'tappa') return fermataDopo(tappe.get(id));
   const i = fila.indexOf(id), t = fila === 'controlla' ? daControllare()[0]
     : [...fila.slice(i + 1), ...fila.slice(0, i + 1)].map((x) => tappe.get(x)).find((x) => x && x.stato === 'pronta' && !x.esito);
-  if (!t) return chiudi();
+  const prima = fila.length && fila !== 'controlla' && tappe.get(id);
   cambiata = Date.now();
+  if (prima && (!t || paese(t) !== paese(prima))) return lascia(paese(prima), t);
+  if (!t) return chiudi();
   if (fila === 'controlla') modulo(t, true); else scheda(t);
+}
+const ridisegna = () => ($('#foglio').open ? chiudi() : mostra()); // alla chiusura la schermata sotto si ridisegna da sola
+function fermataDopo(t) { // t: busta appena lavorata
+  const ora = fermate(pezzi().dentro)[0];
+  cambiata = Date.now(); scelta = null;
+  scrollTo(0, 0);
+  if (t?.esito) { fatta = t.id; if (!ora || paese(ora) !== paese(t)) return lascia(paese(t), ora); }
+  ridisegna();
+}
+// Prima di cambiare paese: cosa resta qui, in qualunque borsa o stato.
+function lascia(nome, t) {
+  const f = $('#foglio'), resta = aperte().filter((x) => paese(x) === nome), ignote = nome === 'Paese non letto' ? 0 : aperte().filter((x) => paese(x) === 'Paese non letto').length;
+  const poi = t ? `Vai a ${esc(paese(t))}` : 'Chiudi';
+  if (vista === 'tappa') arrivo = t && { id: t.id, testo: `${nome}: ${resta.length ? 'lasciato' : 'finito'}. Ora ${paese(t)}.` };
+  if (!resta.length && !ignote && vista === 'tappa') return ridisegna();
+  if (!resta.length && !ignote) return t ? scheda(t, `${nome}: finito. Ora ${paese(t)}.`) : chiudi();
+  delete f.dataset.id;
+  f.innerHTML = `<h2 style="margin-top:0">Prima di lasciare ${esc(nome)}</h2>
+    ${resta.length ? `<p>${resta.length === 1 ? 'Qui hai ancora 1 busta:' : `Qui hai ancora ${resta.length} buste:`}</p>${resta.map((x) => `${riga(x, 0, storico())}${perDomani(x) ? '<small class="tenue">Nella borsa di domani</small>' : x.stato === 'controllare' ? '<small class="tenue">Da controllare</small>' : ''}`).join('')}` : ''}
+    ${ignote ? `<span class="avviso">${ignote === 1 ? '1 busta non ha' : `${ignote} buste non hanno`} il paese: controlla se ${ignote === 1 ? 'è' : 'sono'} di qui.</span>` : ''}
+    <button class="pieno largo" style="margin-top:12px" data-a="${t ? 'continua' : 'chiudi'}" data-id="${t?.id || ''}">${poi}</button>${t ? '<button class="largo" style="margin-top:8px" data-a="chiudi">Chiudi</button>' : ''}`;
+  if (!f.open) f.showModal(); f.scrollTop = 0;
 }
 $('#foglio').addEventListener('close', () => { ascolto?.abort(); if ($('#foglio img')) URL.revokeObjectURL($('#foglio img').src); mostra(); });
 
@@ -484,17 +654,27 @@ function modulo(t, inFila) {
   };
   if (!f.open) f.showModal(); f.scrollTop = 0;
 }
-function scheda(t) {
+// Altre buste da consegnare nello stesso posto, in qualunque borsa o stato.
+function stessoPosto(t) {
+  const l = t.esito ? [] : aperte().filter((x) => x.id !== t.id && luogo(x) === luogo(t));
+  return l.length ? `<span class="altrove">Qui hai ${l.length === 1 ? 'un\'altra busta' : `altre ${l.length} buste`}: ${l.map((x) => esc(x.nome || 'nome non letto') + (perDomani(x) ? ' (borsa di domani)' : x.stato === 'controllare' ? ' (da controllare)' : '')).join(', ')}</span>` : '';
+}
+const esiti = (t, positivi) => Object.entries(ESITI).filter(([, e]) => !!e.positivo === positivi).map(([k, e]) => `<button class="${positivi ? 'largo ok' : 'no'}" ${positivi ? 'style="margin:4px 0"' : ''} data-a="esito" data-e="${k}" data-id="${t.id}">${e.corto || e.nome}${t.esito === k ? ' (attuale)' : ''}</button>`).join('');
+function scheda(t, finito) {
   const f = $('#foglio'), a = avvisi(t, storico()), posto = postoDi(t);
   f.dataset.id = t.id;
   const forse = posto ? [] : postiPer(t, posti).possibili;
-  const naviga = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${t.lat},${t.lon}`;
-  f.innerHTML = `<h2 style="margin:0">${indirizzo(t)}</h2>${attesa(t)}${t.nome ? `<span class="chi">${esc(t.nome)}</span>` : ''}
+  const naviga = linkNaviga(t);
+  f.innerHTML = `${finito ? `<span class="altrove" role="status">${esc(finito)}</span>` : ''}<h2 style="margin:0">${indirizzo(t)}</h2>${attesa(t)}${t.nome ? `<span class="chi">${esc(t.nome)}</span>` : ''}${t.codice ? `<small class="tenue">Codice ${esc(t.codice)}</small>` : ''}
     ${a.map((s) => `<span class="avviso">${ESITI[s.esito].nome}, ${dataOra(s.quando)}${s.nota ? ': ' + esc(s.nota) : ''}</span>`).join('')}
     ${posto ? `<span class="altrove">Vai a: ${esc(posto.dove)}${posto.nome ? ` (${esc(posto.nome)})` : ''}</span>` : ''}
     ${t.esito ? '' : forse.map((p) => `<button class="largo" style="margin-top:8px" data-a="usaPosto" data-id="${t.id}" data-p="${p.id}">È per ${esc(p.nome || 'tutti')}: vai a ${esc(p.dove)}</button>`).join('')}
-    <label for="nota">Nota (facoltativa)</label><input id="nota" autocomplete="off" value="${esc(t.nota)}">
-    <h2>Esito</h2>${t.esito || !t.via ? '' : `<button class="largo pieno" style="margin:4px 0" data-a="altrove" data-id="${t.id}">Trovato in un posto diverso</button>`}${Object.entries(ESITI).map(([k, e]) => `<button class="largo ${e.positivo ? 'ok' : 'no'}" style="margin:4px 0" data-a="esito" data-e="${k}" data-id="${t.id}">${e.nome}${t.esito === k ? ' (attuale)' : ''}</button>`).join('')}
+    ${stessoPosto(t)}${mostraNota(t)}${t.esito ? '' : mostraOrari(t)}
+    <details class="note" ${t.nota ? 'open' : ''}><summary>Note</summary><label for="nota">Nota su questa busta (facoltativa)</label><input id="nota" autocomplete="off" value="${esc(t.nota)}">
+      ${t.via ? `<button class="largo" style="margin-top:8px" data-a="notaPosto" data-id="${t.id}">${notaDi(t) ? 'Cambia la nota' : 'Aggiungi una nota'} sull'indirizzo</button>` : ''}</details>
+    <h2 class="esito">Consegnata</h2>${esiti(t, true)}
+    <h2 class="esito">Non consegnata</h2><div class="esiti">${esiti(t, false)}</div>
+    ${t.esito || !t.via ? '' : `<button class="largo" style="margin-top:16px" data-a="altrove" data-id="${t.id}">Trovato in un posto diverso</button>`}
     <div class="riga">${t.lat != null && !t.esito ? `<a class="btn" target="_blank" rel="noopener" href="${naviga}">Naviga</a>` : ''}<button data-a="modifica" data-id="${t.id}" ${t.stato === 'lettura' ? 'hidden' : ''}>Modifica i dati</button></div>
     ${t.esito ? `<button class="largo" data-a="riapri" data-id="${t.id}">Annulla esito</button>` : ''}
     <button class="largo" style="margin-top:8px" data-a="chiudi">Chiudi</button>`;
@@ -559,9 +739,71 @@ const AZIONI = {
     navigator.vibrate?.(40);
     await aggiungi(await ritaglia(v, v.videoWidth, v.videoHeight, true));
   },
-  nuova: () => { fila = []; modulo({ nome: '', via: '', civico: '', nota: '' }); },
+  nuova: () => { fila = []; modulo({ nome: '', via: '', civico: '', nota: '', per: borsa === 'domani' ? domani() : oggi() }); },
+  // Dalla Home
+  fotografa() { borsa = 'oggi'; scelte = null; vista = 'percorsi'; mostra(); scrollTo(0, 0); return flusso ? null : accendi(); },
+  apriBorsa(d) { borsa = d.b; scelte = null; vista = 'percorsi'; mostra(); scrollTo(0, 0); },
+  scriviOggi() { borsa = 'oggi'; AZIONI.nuova(); },
+  vaiGiro() {
+    if (pezzi().dentro.length) return AZIONI.iniziaGiro();
+    vista = 'giro'; mostra(); scrollTo(0, 0);
+    if (pronte().length) avvisa('Prima crea il percorso, poi premi Inizia il giro.');
+  },
+  borsa(d) { borsa = d.b; scelte = null; mostra(); },
+  modificaBorsa() { scelte = new Set(); conteggi(); },
+  fineBorsa() { scelte = null; conteggi(); },
+  async spostaBorsa() {
+    const l = [...scelte].map((id) => tappe.get(id)).filter(Boolean), verso = borsa === 'oggi' ? 'domani' : 'oggi', per = verso === 'domani' ? domani() : oggi();
+    l.forEach((t) => { t.per = per; delete t.ordine; });
+    await usa('tappe', 'readwrite', (s) => { l.forEach((t) => s.put(t)); });
+    scelte = null; conteggi();
+    avvisa(`${l.length === 1 ? '1 busta spostata' : `${l.length} buste spostate`} nella borsa di ${verso}.`);
+  },
+  async togliBorsa() {
+    const l = [...scelte];
+    if (!confirm(`Togliere ${l.length === 1 ? '1 busta' : `${l.length} buste`}? Da questa app ${l.length === 1 ? 'viene cancellata' : 'vengono cancellate'}.`)) return;
+    for (const id of l) await togli(id);
+    scelte = null; conteggi();
+    avvisa(l.length === 1 ? 'Busta tolta.' : `${l.length} buste tolte.`);
+  },
+  async iniziaGiro() { percorso.inGiro = oggi(); await salvaPercorso(); fila = []; scelta = fatta = arrivo = null; vista = 'tappa'; mostra(); scrollTo(0, 0); },
+  async esciGiro() { delete percorso.inGiro; await salvaPercorso(); vista = 'giro'; mostra(); scrollTo(0, 0); },
+  scegli(d) { scelta = d.id; mostra(); },
+  altro(d) { scheda(tappe.get(d.id)); },
+  async notaPosto(d) { // la nota della busta, se la stava scrivendo, non si perde
+    const t = tappe.get(d.id), scritta = notaAperta();
+    if (scritta !== undefined && scritta !== (t.nota || '')) { t.nota = scritta; await salva(t); }
+    moduloNota(t);
+  },
+  tornaScheda(d) { scheda(tappe.get(d.id)); },
+  async salta() {
+    if (Date.now() - cambiata < 600) return;
+    cambiata = Date.now();
+    const giri = fermate(pezzi().dentro), prima = paese(giri[0]), x = salta(giri, percorso.saltate, paese), poi = paese(x.giro[0]);
+    await riordina(x.giro); percorso.saltate = x.saltate; await salvaPercorso();
+    scelta = null; scrollTo(0, 0);
+    if (poi !== prima) return lascia(prima, x.giro[0]);
+    mostra();
+    avvisa(x.finito ? 'Le hai saltate tutte: si ricomincia dalla prima.' : 'Fermata rimandata in fondo al paese.');
+  },
+  async annullaUltimo() { const id = fatta; fatta = null; scelta = id; 
+    const t = tappe.get(id);
+    if (!t?.esito) return mostra();
+    const era = ESITI[t.esito].nome;
+    if (t.posto) await AZIONI.riapri({ id }); // appena trovato altrove: la destinazione cambia
+    else { delete t.esito; delete t.quando; delete t.gps; await salva(t); }
+    mostra(); avvisa(`${t.nome || t.via}: tolto "${era}".`);
+  },
+  continua(d) { if (Date.now() - cambiata > 600 && vista === 'tappa') { cambiata = Date.now(); chiudi(); } else if (Date.now() - cambiata > 600) { cambiata = Date.now(); scheda(tappe.get(d.id)); } },
   controlla() { fila = 'controlla'; avanti(); },
-  apri(d, b) { fila = [...(b.closest('#lista, #giro')?.querySelectorAll('[data-a=apri]') || [])].map((x) => x.dataset.id); scheda(tappe.get(d.id)); },
+  apri(d, b) {
+    if (b.closest('#foglio')) { // dall'avviso di fine paese: prima queste, poi il resto del giro
+      if (Date.now() - cambiata < 600) return;
+      const l = [...b.closest('#foglio').querySelectorAll('[data-a=apri]')].map((x) => x.dataset.id);
+      fila = [...l, ...fila.filter((id) => !l.includes(id))];
+    } else fila = [...(b.closest('#lista, #giro')?.querySelectorAll('[data-a=apri]') || [])].map((x) => x.dataset.id);
+    scheda(tappe.get(d.id));
+  },
   modifica(d, b) { if (!b.closest('#foglio')) fila = []; modulo(tappe.get(d.id)); },
   async elimina(d) { if (confirm('Eliminare questa raccomandata?')) { await togli(d.id); avanti(d.id); } },
   async ordina(_, b) {
@@ -573,15 +815,20 @@ const AZIONI = {
       qui = await dove();
       percorso.partenza = qui && { lat: qui.lat, lon: qui.lon };
     }
-    const giro = ordina(pronte(), qui);
+    const giro = ordinaPaesi(fermate(pronte()), qui, paese);
     await riordina(giro);
-    Object.assign(percorso, { creato: Date.now(), aMano: false }); await salvaPercorso();
+    Object.assign(percorso, { creato: Date.now(), aMano: false, saltate: [] }); await salvaPercorso();
     mostra();
     avvisa(`Percorso pronto: circa ${(lunghezza(giro.filter((t) => t.lat != null), qui) / 1000).toFixed(1)} km in linea d'aria.${qui ? '' : ' GPS non disponibile: parto dalla prima tappa.'}`);
   },
   async aggiungiAlGiro() {
     const { dentro, nuove } = pezzi();
-    await riordina(nuove.reduce((g, t) => inserisci(g, t, iniziato() ? null : percorso.partenza), dentro));
+    const giri = fermate(dentro);
+    await riordina(fermate(nuove).reduce((g, f) => {
+      const gia = g.find((x) => luogo(x) === luogo(f)); // palazzo già nel giro: si aggiunge lì
+      if (gia) { gia.tappe.push(...f.tappe); return g; }
+      return inserisciPaese(g, f, iniziato() ? null : percorso.partenza, paese);
+    }, giri));
     mostra(); avvisa(nuove.length === 1 ? 'Tappa messa nel punto più comodo del giro.' : `${nuove.length} tappe messe nei punti più comodi del giro.`);
   },
   partenza: moduloPartenza,
@@ -591,14 +838,14 @@ const AZIONI = {
   partiTappa() { const t = tappe.get($('#ptappa').value); return parti({ nome: `${t.via} ${t.civico}${t.comune ? `, ${t.comune}` : ''}`, lat: t.lat, lon: t.lon }); },
   sposta(d) { if (Date.now() - lasciata > 400) moduloSposta(d.id); },
   async spostaA(d) {
-    const { dentro } = pezzi(), i = dentro.findIndex((t) => t.id === d.id);
+    const dentro = fermate(pezzi().dentro), i = dentro.findIndex((t) => t.id === d.id);
     if (i >= 0) await spostata(sposta(dentro, i, +d.n));
     chiudi();
   },
   async esito(d) {
     if (Date.now() - cambiata < 600) return; // doppio tocco: non deve finire sulla busta appena apparsa
     const t = tappe.get(d.id), nuovo = !t.esito;
-    Object.assign(t, { esito: d.e, nota: $('#nota').value.trim() });
+    Object.assign(t, { esito: d.e, nota: notaAperta() ?? t.nota ?? '' });
     if (nuovo) t.quando = Date.now();
     await salva(t); navigator.vibrate?.(40);
     if (!nuovo) return chiudi();
@@ -652,7 +899,7 @@ const AZIONI = {
     avvisa([fatti.length && `Scaricati: ${fatti.join(', ')}.`, no.length && `Non trovati: ${no.join(', ')}. Scrivili per intero, con maiuscole e accenti.`, errori.length && `Da riprovare tra un minuto: ${errori.join(', ')}.`].filter(Boolean).join(' '));
   },
   esporta() {
-    const dati = JSON.stringify({ versione: 1, posti, tappe: [...tappe.values()].map(({ foto, ...t }) => (t.stato === 'lettura' ? { ...t, stato: 'controllare' } : t)) });
+    const dati = JSON.stringify({ versione: 1, posti, note, tappe: [...tappe.values()].map(({ foto, ...t }) => (t.stato === 'lettura' ? { ...t, stato: 'controllare' } : t)) });
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([dati], { type: 'application/json' })), download: `raccomandate-${oggi()}.json` });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
@@ -697,6 +944,7 @@ document.addEventListener('change', async (e) => {
       const nuovi = (d.posti || []).filter((p) => /^[\w-]+$/.test(p.id));
       posti = [...posti.filter((p) => !nuovi.some((n) => n.id === p.id)), ...nuovi];
       await salvaPosti();
+      for (const n of (d.note || [])) if (typeof n?.testo === 'string' && typeof n.via === 'string') await salvaNota({ via: n.via, civico: String(n.civico ?? ''), comune: String(n.comune ?? '') }, n.testo.trim());
       mostra(); avvisa(`Ripristinati ${nuovi.length} posti e ${buone.length} raccomandate.`);
     } catch { avvisa('Questo file non è una copia valida.'); }
   }
