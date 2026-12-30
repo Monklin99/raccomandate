@@ -1,1 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#1e40af"/><path d="M96 160h320v208H96z" fill="#fff"/><path d="m96 160 160 120 160-120" fill="none" stroke="#1e40af" stroke-width="24" stroke-linejoin="round"/><circle cx="392" cy="352" r="64" fill="#ea580c"/><path d="m364 352 20 20 36-40" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Raccoon's mail</title>
+<rect id="sfondo" width="512" height="512" rx="96" fill="#ffb520"/>
+<g transform="translate(256 256) scale(1.14) translate(-256 -281)" stroke-linejoin="round" stroke-linecap="round">
+<!-- orecchie -->
+<path d="M122 250 78 142q-4-20 16-18l92 38z" fill="#5b6675"/><path d="M390 250l44-108q4-20-16-18l-92 38z" fill="#5b6675"/>
+<path d="m128 212-22-60 48 20z" fill="#f4f6f8"/><path d="m384 212 22-60-48 20z" fill="#f4f6f8"/>
+<!-- giacca -->
+<path d="M118 452q0-92 138-92t138 92z" fill="#1d3f72"/>
+<!-- testa -->
+<path d="M256 148c-86 0-134 52-140 118-2 24-22 38-22 46 0 10 24 8 34 18 28 32 74 52 128 52s100-20 128-52c10-10 34-8 34-18 0-8-20-22-22-46-6-66-54-118-140-118z" fill="#98a3b3"/>
+<!-- sopracciglia e muso chiari -->
+<path d="M132 268c14-38 56-50 96-32l28 40 28-40c40-18 82-6 96 32l-22 60-60 40h-84l-60-40z" fill="#fff"/>
+<!-- mascherina -->
+<path d="M240 282c-14-32-62-40-90-14-18 16-30 40-46 46 22 20 62 26 92 14 24-10 42-24 44-46z" fill="#1f2933"/>
+<path d="M272 282c14-32 62-40 90-14 18 16 30 40 46 46-22 20-62 26-92 14-24-10-42-24-44-46z" fill="#1f2933"/>
+<path d="M256 214 240 282l16 30 16-30z" fill="#5b6675"/>
+<circle cx="196" cy="292" r="17" fill="#fff"/><circle cx="316" cy="292" r="17" fill="#fff"/><circle cx="199" cy="293" r="10" fill="#1f2933"/><circle cx="313" cy="293" r="10" fill="#1f2933"/>
+<path d="M234 318q22-12 44 0 2 18-22 26-24-8-22-26z" fill="#1f2933"/>
+<path d="M256 342v8m-20 4q12 10 20-4 8 14 20 4" fill="none" stroke="#1f2933" stroke-width="7"/>
+<!-- berretto da postino -->
+<g transform="translate(256 226) scale(.86 .94) translate(-256 -226)"><path d="M136 206c-14-28-22-60 4-80 34-26 76-36 116-36s82 10 116 36c26 20 18 52 4 80q-120-34-240 0z" fill="#1d3f72"/>
+<path d="M136 206q120-38 240 0l-4 24q-116-34-232 0z" fill="#12294d"/>
+<path d="M150 226q106-32 212 0 14 6 4 16-110-26-220 0-10-10 4-16z" fill="#0b1b34"/>
+<path d="M222 122h68v46h-68z" fill="#ffb520"/><path d="m224 125 32 24 32-24" fill="none" stroke="#12294d" stroke-width="7"/></g>
+<!-- busta e zampe -->
+<path d="M160 376h192v92H160z" fill="#fff" stroke="#1f2933" stroke-width="8"/><path d="m162 380 94 54 94-54" fill="none" stroke="#1f2933" stroke-width="8"/>
+<ellipse cx="160" cy="424" rx="24" ry="19" fill="#5b6675"/><ellipse cx="352" cy="424" rx="24" ry="19" fill="#5b6675"/>
+</g></svg>

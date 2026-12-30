@@ -1,6 +1,10 @@
-# Raccomandate
+# Raccoon's mail
 
-Per un postino. La Home mostra quante buste restano oggi e apre tutto il resto:
+<img src="icona.svg" width="128" alt="Procione postino con una busta in mano">
+
+L'app del postino per le raccomandate: fotografa le buste, legge gli indirizzi, crea il percorso e registra ogni esito. Funziona sul telefono e i dati restano lì.
+
+La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Posti diversi:** destinatari trovati in un posto diverso dall'indirizzo scritto sulla busta (nome, indirizzo scritto, dove, GPS).
 - **Buste:** fotografa le buste e controlla gli indirizzi.
 - **Borsa Oggi / Domani:** in Buste. Le foto vanno nella borsa aperta; "Modifica la borsa" sposta o toglie più buste insieme. Quella di domani diventa di oggi da sola.

@@ -257,7 +257,7 @@ function casa() {
       ${riquadro('data-a="scriviOggi"', 'penna', 'Scrivi a mano')}${riquadro('data-a="apriBorsa" data-b="domani"', 'domani', `Borsa di domani${domani ? ` (${domani})` : ''}`)}</div>`;
 }
 const VISTE = {
-  casa: ['Raccomandate', () => `<div id="casa">${casa()}</div>`],
+  casa: ['Raccoon\'s mail', () => `<div id="casa">${casa()}</div>`],
   posti: ['Posti diversi', () => `
     <button class="pieno largo" data-a="nuovoPosto" style="min-height:68px;font-size:19px">Aggiungi un posto diverso</button>
     <p class="tenue">Destinatari che hai trovato in un posto diverso dall'indirizzo scritto sulla busta.</p>
