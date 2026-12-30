@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1e40af">
+<title>Raccomandate</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona.svg">
+<style>
+:root{--blu:#1e40af;--blu2:#2563eb;--fondo:#eff6ff;--carta:#fff;--testo:#0f172a;--tenue:#475569;--bordo:#bfdbfe;--ok:#166534;--no:#b91c1c;--avv:#9a3412;--avvf:#ffedd5}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--fondo);color:var(--testo);font:17px/1.45 system-ui,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+header{background:var(--blu);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px}
+h1{font-size:22px;margin:0}h2{font-size:18px;margin:20px 0 8px}
+header{display:flex;justify-content:space-between;align-items:center;min-height:76px}header button{background:none;border-color:#fff;color:#fff;min-width:52px;padding:0}
+.conmic{display:flex;gap:8px}.conmic input{flex:1;min-width:0}.conmic .mic{flex:none;width:52px;padding:0}
+.mic[aria-pressed]{background:var(--no);border-color:var(--no);color:#fff}
+form>.pieno{margin-top:14px}
+.comune{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0}
+.chi{display:block;font-size:17px;font-weight:600;margin:2px 0}
+.altrove{display:block;background:#dcfce7;color:var(--ok);border-radius:8px;padding:6px 10px;margin:6px 0;font-weight:700}
+.spunta{display:flex;align-items:center;gap:12px;min-height:52px}.spunta input{width:26px;height:26px;min-height:0;flex:none}
+header p{margin:2px 0 0;font-size:15px}
+main{padding:16px;max-width:640px;margin:auto}
+button,.btn{font:600 17px/1.2 system-ui,sans-serif;min-height:52px;padding:12px 16px;border-radius:12px;border:2px solid var(--blu2);background:var(--carta);color:var(--blu);cursor:pointer;touch-action:manipulation;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:active,.btn:active{opacity:.7}
+.pieno{background:var(--blu2);color:#fff}.largo{width:100%}
+button:disabled{opacity:.45}
+.ok{background:var(--ok);border-color:var(--ok);color:#fff}.no{border-color:var(--no);color:var(--no)}
+:focus-visible{outline:3px solid #ea580c;outline-offset:2px}
+.riga{display:flex;gap:8px;margin:8px 0}.riga>*{flex:1}
+.carta{background:var(--carta);border:1px solid var(--bordo);border-radius:14px;padding:14px;margin:10px 0}
+.tappa{width:100%;text-align:left;justify-content:flex-start;align-items:flex-start;font-weight:400;color:var(--testo);border:1px solid var(--bordo);margin:8px 0;gap:12px}
+.tappa b{font-size:19px;display:block;overflow-wrap:anywhere}.tappa small,.tenue{color:var(--tenue);font-size:15px}
+.num{background:var(--blu);color:#fff;border-radius:99px;min-width:34px;height:34px;display:grid;place-items:center;font-weight:700;font-size:15px}
+.avviso{display:block;background:var(--avvf);color:var(--avv);border-radius:8px;padding:6px 10px;margin-top:6px;font-size:15px;font-weight:600}
+.pos{color:var(--ok);font-weight:700}.neg{color:var(--no);font-weight:700}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input{font:18px system-ui,sans-serif;width:100%;min-height:50px;padding:10px 12px;border:2px solid #64748b;border-radius:10px;background:#fff;color:var(--testo)}
+.mira{position:relative;background:#0f172a;border-radius:14px;overflow:hidden;aspect-ratio:4/3}
+.mira video{width:100%;height:100%;object-fit:cover;display:block}
+.mira i{position:absolute;inset:22% 6%;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 999px #0006}
+.busta{width:100%;border-radius:10px;border:1px solid var(--bordo)}
+nav{position:fixed;inset:auto 0 0;background:var(--carta);border-top:1px solid var(--bordo);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0;background:none;flex-direction:column;gap:2px;font-size:15px;color:var(--tenue);padding:6px 2px;min-height:60px}
+nav button[aria-current]{color:var(--blu);background:var(--fondo)}
+svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mappa{height:44dvh;min-height:260px;border-radius:14px;border:1px solid var(--bordo);z-index:0;margin-bottom:12px;font:14px system-ui,sans-serif}
+.punta{background:var(--blu);color:#fff;border:2px solid #fff;border-radius:99px;text-align:center;font:700 13px/26px system-ui,sans-serif;box-shadow:0 1px 4px #0008}
+.via{background:var(--ok)}
+.parti{justify-content:flex-start;text-align:left;margin-bottom:8px;color:var(--testo)}.parti b,.parti small{display:block}.parti small{font-weight:400;color:var(--tenue)}.parti .cambia{margin-left:auto;color:var(--blu)}
+.gruppi{display:grid;grid-template-columns:1fr 1fr;gap:8px}.gruppi>:first-child{grid-column:1/-1}
+.rt{display:flex;gap:8px;align-items:stretch;margin:8px 0}.rt .tappa{margin:0;flex:1;min-width:0}
+.maniglia{flex:none;width:52px;padding:0;border-color:var(--bordo);touch-action:none;cursor:grab}
+.presa{opacity:.85}.presa .tappa,.presa .maniglia{border-color:#ea580c;background:var(--avvf)}
+select{font:18px system-ui,sans-serif;width:100%;min-height:50px;padding:10px 12px;border:2px solid #64748b;border-radius:10px;background:#fff;color:var(--testo)}
+dialog{border:0;border-radius:18px;padding:16px;width:min(94vw,520px);max-height:92dvh;overflow:auto;color:var(--testo)}
+dialog::backdrop{background:#0f172a99}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:var(--testo);color:#fff;padding:14px 16px;border-radius:12px;max-width:600px;margin:auto;top:auto;width:auto;border:0;pointer-events:none}
+body:has(dialog[open]) #msg{bottom:12px}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<header><div><h1 id="titolo">Raccomandate</h1><p id="sotto"></p></div><button data-vai="altro" aria-label="Impostazioni"><svg class="i" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></header>
+<main id="vista"></main>
+<nav aria-label="Sezioni">
+<button data-vai="percorsi"><svg class="i" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>Buste</button>
+<button data-vai="giro"><svg class="i" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7"/></svg>Crea percorso</button>
+<button data-vai="posti"><svg class="i" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/></svg>Posti diversi</button>
+</nav>
+<dialog id="foglio"></dialog>
+<div id="msg" role="status" popover="manual"></div>
+<datalist id="vie"></datalist><datalist id="comuni"></datalist>
+<script type="module" src="app.js"></script>
+</body>
+</html>

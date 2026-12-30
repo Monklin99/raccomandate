@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps } from './logica.js';
+
+const VIE = ['Via Roma', 'Piazza Roma', 'Via Giuseppe Garibaldi', 'Viale della Libertà', 'Via XX Settembre', 'Via 4 Novembre', 'Via Giuseppe Mazzini'];
+const Z = (vie, frazioni = []) => ({ vie: Object.fromEntries(vie.map((v) => [v, { c: [1, 1], n: {} }])), frazioni });
+const ZONE = { Vinci: Z(VIE) };
+const t = (s) => { const { nome, codice, comune, vecchia, ...r } = trovaIndirizzo(s, ZONE); return r; };
+const nome = (s) => trovaIndirizzo(s, ZONE).nome;
+
+test('legge indirizzi puliti, abbreviati e con errori di lettura', () => {
+  assert.deepEqual(t('ROSSI MARIO\nVIA ROMA 12\n50059 VINCI FI'), { via: 'Via Roma', civico: '12', sicuro: true });
+  assert.deepEqual(t('Via G. Garibaldi, 7/B\n50059 Vinci'), { via: 'Via Giuseppe Garibaldi', civico: '7B', sicuro: true });
+  assert.deepEqual(t('V.LE DELLA LIBERTA\' 3\n50059 VINCI'), { via: 'Viale della Libertà', civico: '3', sicuro: true });
+  assert.equal(t('VIA GARlBALDl 7\n50059 VINCI').via, 'Via Giuseppe Garibaldi');
+  assert.deepEqual(t('VIA 4 NOVEMBRE 9\n50059 VINCI'), { via: 'Via 4 Novembre', civico: '9', sicuro: true });
+  assert.equal(t('VIA XX SETTEMBRE 21\n50059 VINCI').civico, '21');
+});
+test('nel dubbio chiede controllo', () => {
+  assert.equal(t('VIA ROMA\n50059 VINCI').sicuro, false);
+  assert.equal(t('xx yy zz').via, '');
+  assert.equal(t('VIA ROMA 1\n00100 ALTROVE\nVIA GIUSEPPE MAZZINI 5\n50059 VINCI').via, 'Via Giuseppe Mazzini');
+});
+test('posizione: civico, vicino, via, GPS già visto', () => {
+  const z = costruisciZona([
+    { lat: 1, lon: 1, tags: { 'addr:street': 'via roma', 'addr:housenumber': '12' } },
+    { center: { lat: 2, lon: 2 }, tags: { highway: 'residential', name: 'Via Roma' } }]);
+  assert.deepEqual(Object.keys(z), ['Via Roma']);
+  assert.equal(posizione('Via Roma', '12', { Vinci: { vie: z } }).precisione, 'civico');
+  assert.equal(posizione('Via Roma', '14', { Vinci: { vie: z } }).precisione, 'vicino');
+  assert.equal(posizione('Via Roma', '13', { Vinci: { vie: z } }).precisione, 'via');
+  assert.equal(posizione('Via Boh', '1', { Vinci: { vie: z } }).precisione, 'nessuna');
+  assert.equal(posizione('Via Roma', '13', { Vinci: { vie: z } }, [{ via: 'VIA ROMA', civico: '13', gps: { lat: 5, lon: 5, acc: 10 } }]).lat, 5);
+});
+test('percorso di 100 tappe: tutte presenti, più corto e veloce', () => {
+  let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const tappe = Array.from({ length: 100 }, (_, id) => ({ id, lat: 43.7 + r() / 50, lon: 10.9 + r() / 50 }));
+  tappe.push({ id: 100, lat: null });
+  const p = { lat: 43.7, lon: 10.9 }, inizio = Date.now(), g = ordina(tappe, p);
+  assert.ok(Date.now() - inizio < 1500);
+  assert.equal(new Set(g.map((x) => x.id)).size, 101);
+  assert.equal(g.at(-1).id, 100);
+  assert.ok(lunghezza(g.slice(0, 100), p) < lunghezza(tappe.slice(0, 100), p) / 3);
+});
+test('avvisa solo per i non trovati allo stesso indirizzo', () => {
+  const st = [{ id: 1, via: 'Via Roma', civico: '12', esito: 'trasferito' }, { id: 2, via: 'Via Roma', civico: '12', esito: 'assente' }, { id: 3, via: 'Via Roma', civico: '1', esito: 'errato' }];
+  assert.deepEqual(avvisi({ id: 9, via: 'VIA ROMA', civico: '12' }, st).map((x) => x.id), [1]);
+  assert.equal(chiave('V.le Roma', '3/a'), 'VIALE ROMA|3A');
+});
+test('posti diversi: per nome, per tutti, o solo suggerito', () => {
+  const p = [{ id: 'a', via: 'Via Roma', civico: '12', nome: 'Bianchi' }, { id: 'b', via: 'Via Roma', civico: '3', nome: '' }];
+  assert.equal(postiPer({ via: 'VIA ROMA', civico: '12' }, p, 'BIANCHl LUCA\nVIA ROMA 12').certo.id, 'a');
+  const altro = postiPer({ via: 'Via Roma', civico: '12' }, p, 'VERDI ANNA');
+  assert.equal(altro.certo, undefined); assert.equal(altro.possibili.length, 1);
+  assert.equal(postiPer({ via: 'Via Roma', civico: '12', nome: 'Verdi Anna' }, p).possibili.length, 0);
+  assert.equal(postiPer({ via: 'Via Roma', civico: '3' }, p, 'chiunque').certo.id, 'b');
+  assert.equal(postiPer({ via: 'Via Roma', civico: '4' }, p).possibili.length, 0);
+  assert.equal(postiPer({ via: '', civico: '' }, [{ id: 'c', via: '', civico: '', nome: '' }]).possibili.length, 0);
+});
+test('una consegna fatta altrove non sposta la posizione dell\'indirizzo', () => {
+  assert.equal(posizione('Via Roma', '1', {}, [{ via: 'Via Roma', civico: '1', posto: 'a', gps: { lat: 5, lon: 5, acc: 5 } }]).precisione, 'nessuna');
+});
+test('legge nome e cognome sopra la via', () => {
+  assert.equal(nome('ROSSI MARIO\nVIA ROMA 12\n50059 VINCI'), 'Rossi Mario');
+  assert.equal(nome("Gent.ma Sig.ra Anna D'Angelo\nVia Roma 12\n50059 Vinci"), "Anna D'Angelo");
+  assert.equal(nome('Raccomandata A/R\nEgr. Dott. Luca De Santis\nc/o Studio Verdi\nVia Roma 12\n50059 Vinci'), 'Luca De Santis');
+  assert.equal(nome('Spett.le Officina Meccanica Alfa\nVia Roma 12\n50059 Vinci'), 'Officina Meccanica Alfa');
+  assert.equal(nome('RACCOMANDATA 123456\nVIA ROMA 12\n50059 VINCI'), '');
+  assert.equal(nome('Studio Beta\nVIA GIUSEPPE MAZZINI 1\n00100 ALTROVE\nNERI PAOLA\nVIA ROMA 12\n50059 VINCI'), 'Neri Paola');
+});
+test('avvisi: un altro destinatario allo stesso indirizzo non fa scattare', () => {
+  const st = [{ id: 1, via: 'Via Roma', civico: '12', nome: 'Rossi Mario', esito: 'trasferito' }];
+  const n = (x) => avvisi({ id: 9, via: 'Via Roma', civico: '12', nome: x }, st).length;
+  assert.deepEqual([n('Mario Rossl'), n('Verdi Anna'), n('')], [1, 0, 1]);
+});
+test('legge il codice sopra il nome', () => {
+  const cod = (s) => trovaIndirizzo(s, ZONE).codice;
+  assert.equal(cod('15012345678-9\nROSSI MARIO\nVIA ROMA 12\n50059 VINCI'), '150123456789');
+  assert.equal(cod('RACC. N. 1501 2345 6789\nROSSI MARIO\nVIA ROMA 12\n50059 VINCI'), '150123456789');
+  assert.equal(cod('RR 123456789 IT\nROSSI MARIO\nVIA ROMA 12\n50059 VINCI'), 'RR123456789IT');
+  assert.equal(cod('Data 29/12/2026\nROSSI MARIO\nVIA ROMA 12\n50059 VINCI'), '');
+  assert.equal(cod('ROSSI MARIO\nVIA ROMA 12\n50059 VINCI\nTEL 0571 123456'), '');
+  assert.equal(chiaveCodice('15O1-23l4'), '15012314');
+});
+test('stesso codice: una sola raccomandata, senza perdere dati', () => {
+  const a = { id: 1, codici: ['150'], stato: 'pronta', via: 'Via Roma', civico: '12', nome: '' };
+  const b = { id: 2, codici: ['150'], stato: 'pronta', via: 'VIA ROMA', civico: '12', nome: 'Rossi Mario' };
+  assert.equal(trovaDoppione(b, [a, b]).conflitto, false);
+  assert.equal(trovaDoppione({ ...b, civico: '3' }, [a]).conflitto, true);
+  assert.equal(trovaDoppione({ ...b, codici: ['151'] }, [a]), null);
+  assert.equal(trovaDoppione({ ...b, codici: [] }, [{ ...a, codici: [] }]), null);
+  assert.equal(fondi(a, b, 100).nome, 'Rossi Mario');
+  const ieri = fondi({ ...a, esito: 'assente', quando: 50 }, b, 100);
+  assert.equal(ieri.esito, undefined); assert.equal(ieri.precedenti[0].esito, 'assente');
+  assert.equal(fondi({ ...a, esito: 'consegnata', quando: 150 }, b, 100).esito, 'consegnata');
+  assert.equal(fondi({ ...a }, { ...b, esito: 'rifiutata', quando: 160 }, 100).esito, 'rifiutata');
+});
+test('dettatura: divide nome, indirizzo scritto e posto reale', () => {
+  const v = (s) => { const { comune, ...r } = daVoce(s, ZONE); return r; };
+  assert.deepEqual(v('Rossi Mario via Roma 12 trovato in via Verdi 8'), { nome: 'Rossi Mario', via: 'Via Roma', civico: '12', dove: 'via Verdi 8' });
+  assert.deepEqual(v('Bianchi Anna, via Garibaldi numero 7 sta al bar in piazza'), { nome: 'Bianchi Anna', via: 'Via Giuseppe Garibaldi', civico: '7', dove: 'al bar in piazza' });
+  assert.deepEqual(v('Costa Luca contrada Pozzo 40'), { nome: 'Costa Luca', via: 'contrada Pozzo', civico: '40', dove: '' });
+  assert.deepEqual(v('Neri Paola'), { nome: 'Neri Paola', via: '', civico: '', dove: '' });
+});
+const TANTI = { Agropoli: Z(['Via Roma', 'Via Pio X']), Centola: Z(['Via Roma', 'Via Orazio'], ['Palinuro', 'San Severino']), 'Castelnuovo Cilento': Z(['Via Roma']) };
+test('più comuni: sceglie quello scritto sulla busta, anche dalla frazione', () => {
+  const l = (s) => { const r = trovaIndirizzo(s, TANTI); return [r.via, r.civico, r.comune, r.sicuro]; };
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA 12\n84043 AGROPOLI SA'), ['Via Roma', '12', 'Agropoli', true]);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA 12\n84051 PALINURO SA'), ['Via Roma', '12', 'Centola', true]);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA 12\n84040 CASTELNUOVO ClLENTO'), ['Via Roma', '12', 'Castelnuovo Cilento', true]);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA 12\n00100 ALTROVE'), ['Via Roma', '12', '', false]);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ORAZIO 23'), ['Via Orazio', '23', 'Centola', false]);
+  assert.equal(daVoce('Rossi Mario via Roma 12 Palinuro trovato al bar', TANTI).comune, 'Centola');
+});
+test('più comuni: posizione, posti e doppioni non si confondono', () => {
+  assert.equal(posizione('Via Roma', '1', TANTI).precisione, 'nessuna');
+  assert.equal(posizione('Via Roma', '1', TANTI, [], 'Centola').precisione, 'via');
+  assert.equal(posizione('Via Orazio', '1', TANTI).precisione, 'via');
+  const p = [{ id: 'a', via: 'Via Roma', civico: '1', comune: 'Agropoli', nome: '' }];
+  assert.equal(postiPer({ via: 'Via Roma', civico: '1', comune: 'Centola' }, p).possibili.length, 0);
+  assert.equal(postiPer({ via: 'Via Roma', civico: '1', comune: 'Agropoli' }, p).possibili.length, 1);
+  assert.equal(postiPer({ via: 'Via Roma', civico: '1' }, p).possibili.length, 1);
+  assert.equal(comuneIn(['VICINO', 'BAR', 'PALINURO'], TANTI), 'Centola');
+  const e = [{ lat: 1, lon: 1, tags: { place: 'hamlet', name: 'Sperlonga' } }];
+  assert.deepEqual(frazioniDa(e), ['Sperlonga']); assert.ok(costruisciZona(e)['Località Sperlonga']);
+});
+test('veloce anche con 20 comuni grandi', () => {
+  const g = Object.fromEntries(Array.from({ length: 20 }, (_, c) => ['Comune' + c, Z(Array.from({ length: 500 }, (_, i) => `Via Nome${c} Cognome${i}x`))]));
+  const a = Date.now(); trovaIndirizzo('15012345678\nROSSI MARIO\nVIA NOME3 COGNOME44X 12\n84040 COMUNE3', g); assert.ok(Date.now() - a < 400);
+});
+test('comune e frazioni omonime, nomi vecchi, civici compatti', () => {
+  const z = { Agropoli: Z(['Via Roma'], ['San Marco']), Castellabate: Z(['Via Roma'], ['San Marco']), Salerno: Z(['Via Roma']) };
+  assert.equal(comuneIn(['SAN', 'MARCO', 'DI', 'CASTELLABATE'], z), 'Castellabate');
+  assert.equal(comuneIn(['SAN', 'MARCO'], z), '');
+  assert.equal(comuneIn(['84043', 'AGROPOLI', 'SALERNO'], z), 'Agropoli');
+  const v = compatta({ c: [40.35, 14.98], n: { 12: [40.3512, 14.9833] } });
+  assert.ok(Math.abs(civici(v)[12][0] - 40.3512) < 1e-6);
+  const zz = { Agropoli: { vie: { 'Via Nuova Italia': v, 'Via Littorio': { ora: 'Via Nuova Italia' } } } };
+  const r = trovaIndirizzo('ROSSI MARIO\nVIA LITTORIO 12\n84043 AGROPOLI', zz);
+  assert.deepEqual([r.via, r.vecchia, r.sicuro], ['Via Nuova Italia', 'Via Littorio', true]);
+  assert.equal(posizione('Via Littorio', '12', zz, [], 'Agropoli').precisione, 'civico');
+  assert.equal(trovaIndirizzo('ROSSI MARIO\nPIAZZA ROMA 12\n84043 AGROPOLI', z).sicuro, false);
+});
+test('le parole comuni non diventano frazioni', () => {
+  const z = { Roccadaspide: Z(['Via Roma'], ['Fonte']), Centola: Z(['Via Roma'], ['Palinuro']) };
+  assert.equal(comuneIn(['DI', 'FRONTE', 'AL', '24'], z), '');
+  assert.equal(comuneIn(['PALINUR0'], z), 'Centola');
+});
+test('il nome del destinatario non viene preso per una via', () => {
+  const r = trovaIndirizzo('FOGGIA MARIO\nVIA IANDOLO 22\n84100 SALERNO', { Salerno: Z(['Via E. A. Mario', 'Via Eliseo Iandolo']) });
+  assert.deepEqual([r.nome, r.via, r.civico], ['Foggia Mario', 'Via Eliseo Iandolo', '22']);
+});
+test('lettere e cifre confuse, vichi, due letture', () => {
+  const z = { Salerno: Z(['Via San Pietro', 'Vico Primo di Via San Pietro', 'Via Roma']) };
+  const l = (s) => { const r = trovaIndirizzo(s + '\n84100 SALERNO', z); return [r.nome, r.via, r.civico]; };
+  assert.deepEqual(l('R0SSI MAR1A\nVIA ROMA 1O'), ['Rossi Maria', 'Via Roma', '10']);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA N. I'), ['Rossi Mario', 'Via Roma', '1']);
+  assert.deepEqual(l('Ig Lo Schiavo Anna\nVIA ROMA 3'), ['Lo Schiavo Anna', 'Via Roma', '3']);
+  assert.deepEqual(l('De Luca Rosa Maria\nVIA ROMA 3'), ['De Luca Rosa Maria', 'Via Roma', '3']);
+  assert.deepEqual(l('ROSSI MARIO\nVIA ROMA 12B'), ['Rossi Mario', 'Via Roma', '12B']);
+  assert.deepEqual(l('ROSSI MARIO\nVICO PRIMO DI VIA SAN PIETRO 12'), ['Rossi Mario', 'Vico Primo di Via San Pietro', '12']);
+  assert.deepEqual(l('ROSSI MARIO\nVIA SAN PIETRO 12'), ['Rossi Mario', 'Via San Pietro', '12']);
+  const a = { nome: 'Rossi Mar', via: 'Via Roma', civico: '50', comune: 'Salerno', codice: '', sicuro: true };
+  const u = unisciLetture(a, { ...a, nome: 'Rossi Maria', civico: '58' });
+  assert.deepEqual([u.nome, u.sicuro], ['Rossi Maria', false]);
+  assert.equal(unisciLetture({ nome: '', via: '', codice: '9' }, a).via, 'Via Roma');
+  assert.equal(unisciLetture(a, { ...a, civico: '58', sicuro: false }).sicuro, true);
+});
+test('buste vere: codice di 5 cifre, SNC, scala', () => {
+  const z = { Agropoli: Z(['Via Lungo Fiume', 'Via Dante Alighieri', 'Contrada La Collina']) };
+  const l = (s) => { const r = trovaIndirizzo(s + '\n84043 AGROPOLI SA', z); return [r.codice, r.nome, r.via, r.civico, r.sicuro]; };
+  assert.deepEqual(l('11102 0123456789012345\nROSSI LUCA\nVIA LUNGO FIUME SNC'), ['11102', 'Rossi Luca', 'Via Lungo Fiume', 'SNC', true]);
+  assert.deepEqual(l('11104\nROSSI BRUNO\nVIA DANTE ALIGHIERI 123 SC A'), ['11104', 'Rossi Bruno', 'Via Dante Alighieri', '123', true]);
+  assert.deepEqual(l('www.esempio.it\n11108\nROSSI ANGELA\nCONTRADA LA COLLINA 3 B'), ['11108', 'Rossi Angela', 'Contrada La Collina', '3B', true]);
+  assert.equal(l('/ERDI GABRIELE\nCONTRADA LA COLLINA 3 B')[1], 'Verdi Gabriele');
+  for (const x of ['S$ 3. ', '- 2 ', '2 ', '33. ']) assert.equal(l(x + 'DE ROSSI LORENZO\nCONTRADA LA COLLINA 3 B')[1], 'De Rossi Lorenzo');
+  assert.equal(l('D AMATO ROSA\nCONTRADA LA COLLINA 3 B')[1], 'Amato Rosa');
+  assert.equal(l('5/9. BIANCHI A NTONIETTA\nCONTRADA LA COLLINA 3 B')[1], 'Bianchi Antonietta');
+  assert.equal(posizione('Via Lungo Fiume', 'SNC', z, [], 'Agropoli').precisione, 'via');
+  const x = { id: 'a', codici: ['11119'], nome: 'Verdi Antonio', stato: 'pronta', via: 'Via Roma', civico: '1' };
+  assert.equal(trovaDoppione({ ...x, id: 'b', nome: 'Verdi Gabriele' }, [x]).conflitto, true);
+  assert.equal(trovaDoppione({ ...x, id: 'b' }, [x]).conflitto, false);
+});
+test('altro nome della via: vince su una via che gli somiglia', () => {
+  const z = { Agropoli: Z(['Corso Armando Diaz', 'Via Generale Armando Diaz']) };
+  z.Agropoli.vie['Via Armando Diaz'] = { ora: 'Corso Armando Diaz' };
+  const r = trovaIndirizzo('ROSSI LUCA\nVIA ARMANDO DIAZ 8\n84043 AGROPOLI SA', z);
+  assert.deepEqual([r.via, r.sicuro], ['Corso Armando Diaz', true]);
+});
+test('percorso: spostare, inserire, gruppi per Google Maps', () => {
+  assert.deepEqual(sposta(['a', 'b', 'c', 'd'], 0, 2), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(sposta(['a', 'b', 'c'], 2, -5), ['c', 'a', 'b']);
+  assert.deepEqual(sposta(['a', 'b', 'c'], 0, 99), ['b', 'c', 'a']);
+  const p = (n, lat = 40 + n / 100) => ({ id: n, lat, lon: 15 });
+  assert.deepEqual(inserisci([p(1), p(3), p(4)], p(2), p(0)).map((t) => t.id), [1, 2, 3, 4]);
+  assert.deepEqual(inserisci([p(1), p(2)], { id: 9, lat: null }, p(0)).map((t) => t.id), [1, 2, 9]);
+  const cento = Array.from({ length: 100 }, (_, i) => p(i));
+  const g = gruppi(cento);
+  assert.deepEqual([g.length, g[0].da, g[0].a, g[9].da, g[9].a], [10, 1, 10, 91, 100]);
+  assert.equal(new Set(g.flatMap((x) => x.punti)).size, 100);
+  // stesso palazzo: una fermata; senza posizione: saltata
+  assert.deepEqual(gruppi([p(1), p(1), { lat: null }, p(2), p(3)], 2).map((x) => [x.da, x.a, x.punti.length]), [[1, 4, 2], [5, 5, 1]]);
+  const u = new URL(linkMaps(g[0].punti, { lat: 40, lon: 15 }));
+  assert.equal(u.searchParams.get('waypoints').split('|').length, 9);
+  assert.equal(u.searchParams.get('destination'), '40.090000,15.000000');
+  assert.equal(new URL(linkMaps(['1,2'])).searchParams.has('origin'), false);
+  assert.ok(u.href.length < 2048);
+});

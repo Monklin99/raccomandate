@@ -1,0 +1,395 @@
+// Logica pura, senza schermo: indirizzi, percorso, avvisi. Test: node --test app/raccomandate/
+
+export const ESITI = {
+  consegnata: { nome: 'Consegnata', positivo: true },
+  assente: { nome: 'Assente, lasciato avviso' },
+  sconosciuto: { nome: 'Sconosciuto', nonTrovato: true },
+  trasferito: { nome: 'Trasferito', nonTrovato: true },
+  irreperibile: { nome: 'Irreperibile', nonTrovato: true },
+  errato: { nome: 'Indirizzo errato', nonTrovato: true },
+  rifiutata: { nome: 'Rifiutata' },
+};
+
+const TIPI = {
+  VIA: 'VIA', V: 'VIA', VLE: 'VIALE', VIALE: 'VIALE', PZA: 'PIAZZA', PZZA: 'PIAZZA', PIAZZA: 'PIAZZA',
+  PLE: 'PIAZZALE', PIAZZALE: 'PIAZZALE', PIAZZETTA: 'PIAZZETTA', CSO: 'CORSO', CORSO: 'CORSO',
+  LARGO: 'LARGO', LGO: 'LARGO', VICOLO: 'VICOLO', VLO: 'VICOLO', VICO: 'VICOLO', STRADA: 'STRADA', STR: 'STRADA',
+  CONTRADA: 'CONTRADA', CDA: 'CONTRADA', LOCALITA: 'LOCALITA', LOC: 'LOCALITA', FRAZIONE: 'FRAZIONE',
+  FRAZ: 'FRAZIONE', BORGO: 'BORGO', SALITA: 'SALITA', TRAVERSA: 'TRAVERSA', LUNGOMARE: 'LUNGOMARE',
+};
+const VUOTE = new Set(['DI', 'DEL', 'DELLA', 'DEI', 'DEGLI', 'DELLE', 'DELLO', 'DE', 'DA', 'IL', 'LA', 'E', 'A', 'AL']);
+
+export function parole(testo) {
+  return testo.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(V|P|C|L)\.\s?(LE|ZA|ZZA|SO|GO|LO|DA)\b\.?/g, '$1$2')
+    .replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+}
+
+export const chiave = (via, civico) => parole(via).map((p) => TIPI[p] || p).join(' ') + '|' + parole(civico || '').join('');
+
+function somiglianza(a, b) {
+  if (a === b) return 1;
+  let riga = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const nuova = [i];
+    for (let j = 1; j <= b.length; j++) {
+      nuova[j] = Math.min(riga[j] + 1, nuova[j - 1] + 1, riga[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    riga = nuova;
+  }
+  return 1 - riga[b.length] / Math.max(a.length, b.length);
+}
+
+// Una via si riconosce soprattutto dall'ultima parola: "Via G. Garibaldi" = "Via Giuseppe Garibaldi".
+const gruppo = (x) => (/^(CONTRADA|LOCALITA|FRAZIONE)$/.test(TIPI[x]) ? 'LOCALITA' : TIPI[x]); // sulle buste si scambiano
+const vieLette = new Map();
+function confronta(riga, via) {
+  if (!vieLette.has(via)) vieLette.set(via, parole(via));
+  const p = vieLette.get(via);
+  const tipo = gruppo(p[0]);
+  const nome = (tipo ? p.slice(1) : p).filter((x) => !VUOTE.has(x));
+  const ultima = nome.pop();
+  if (!ultima) return null;
+  let base = 0, pos = -1;
+  riga.forEach((x, i) => {
+    if (Math.abs(x.length - ultima.length) > Math.max(x.length, ultima.length) / 4) return;
+    const s = somiglianza(x, ultima); if (s > base) { base = s; pos = i; } });
+  if (base < 0.75) return null;
+  const prima = riga.slice(0, pos);
+  const altre = nome.map((n) => Math.max(0, ...prima.map((x) => (x.length === 1 && x === n[0] ? 0.7 : somiglianza(x, n)))));
+  const media = altre.length ? altre.reduce((a, b) => a + b, 0) / altre.length : 1;
+  const stessoTipo = tipo && prima.some((x) => gruppo(x) === tipo);
+  // Parole in più tra "via" e il nome: è probabile che esista una via più precisa.
+  const inizio = tipo ? prima.findIndex((x) => TIPI[x]) : -1;
+  const inPiu = inizio < 0 ? 0 : prima.slice(inizio + 1).filter((x) => x.length > 1 && !VUOTE.has(x) && !nome.some((n) => somiglianza(x, n) >= 0.7)).length;
+  return { punti: (inPiu ? -0.06 : 0) + 0.6 * base + 0.25 * media + (stessoTipo ? 0.15 : 0), pos, tipo: !tipo || !!stessoTipo };
+}
+
+function civicoDopo(riga, pos) {
+  for (let i = pos + 1; i < riga.length; i++) {
+    if (riga[i] === 'SNC' || riga.slice(i, i + 3).join('') === 'SNC') return 'SNC';
+    // Tra cifre la lettura confonde O, I, L, S, B con 0, 1, 1, 5, 8. In fondo può essere una lettera vera: 12B.
+    const x = /\d/.test(riga[i]) ? riga[i].replace(/[OILSB](?=[\dOILSB])|(?<=\d)[OIL]$/g, (c) => ({ O: 0, I: 1, L: 1, S: 5, B: 8 })[c]) : /^[IL]$/.test(riga[i]) && i === riga.length - 1 ? '1' : riga[i];
+    const m = x.match(/^(\d{1,4})([A-Z]?)$/);
+    if (m) return m[1] + (m[2] || (/^[A-Z]$/.test(riga[i + 1] || '') ? riga[i + 1] : ''));
+  }
+  return '';
+}
+
+const TITOLI = /^(SIG|SIGRA|SIGG|SIGNOR|SIGNORA|SIGNORI|GENT|GENTMO|GENTMA|GENTILE|EGR|EGREGIO|SPETT|SPETTLE|DOTT|DOTTSSA|DR|AVV|ING|GEOM|RAG|PROF|MO|MA|RA|LE|SSA|ALLA|AL|DESTINATARIO)$/;
+const NON_NOMI = /RACCOMANDAT|POSTE|ITALIAN|AFFRANC|MITTENT|RICEVUTA|RITORNO|ATTI GIUDIZIARI|COMUNE DI|AGENZIA|INTEGRA|WWW/;
+const maiuscole = (p) => p.toLowerCase().replace(/(^|['’-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+
+// Il nome sta nelle righe subito sopra la via.
+export function nomeSopra(righe, i) {
+  for (let k = i - 1; k >= Math.max(0, i - 3); k--) {
+    // Una cifra dentro una parola è una lettera letta male: R0SSI, MAR1A.
+    const r = righe[k].replace(/^[^\p{L}\d]*[\p{L}\d/]{1,4}\.\s*(?=\p{Lu}{2})/u, '') // "Sig." letto "3g." o "5/9."
+      .replace(/^(?=\P{L}*(?:\p{L}\P{L}+)?\d)(?:[^\p{L}\d]|\p{L}(?!\p{L})|\d{1,2}(?!\d))+\s(?=\p{Lu}{2})/u, '') // oppure "S$ 3." o "- 2"
+      .replace(/(^|\s)[\\|]?\/(?=\p{Lu}{3})/u, '$1V') // la V iniziale letta come sbarra
+      .replace(/(^|\s)(\p{L}) (\p{L}{3,})/gu, (t, s, x, y) => (NOMI.has(parole(x + y)[0]) ? s + x + y : t)) // "A NTONIETTA"
+      .replace(/\p{L}*\d\p{L}*/gu, (p) => (/\p{L}{2}/u.test(p) && /^\D*\d\D*$/.test(p) ? p.replace(/[01458]/, (c) => ({ 0: 'O', 1: 'I', 4: 'A', 5: 'S', 8: 'B' })[c]) : p));
+    if (/\d/.test(r) || NON_NOMI.test(parole(r).join(' ')) || /\bC\/O\b|PRESSO/i.test(r)) continue;
+    const nome = r.split(/[^\p{L}'’-]+/u).filter((x) => x.length > 1 && /\p{L}{2}/u.test(x) && !TITOLI.test(parole(x).join('')));
+    while (nome.length > 2 && parole(nome[0]).join('').length < 3 && !/^(DE|DI|LO|LA|LE|LI|DA|D|EL)$/i.test(nome[0])) nome.shift(); // resto di "Sig." letto male
+    if (nome.length >= 2 && nome.length <= 6) return nome.map(maiuscole).join(' ');
+  }
+  return '';
+}
+
+// Il codice della raccomandata sta sopra il nome: almeno 6 cifre, anche divise da spazi o trattini.
+function codiceSopra(righe, i) {
+  // Codice dell'azienda: 5 cifre da sole, subito sopra il nome. A destra può esserci il numero dell'atto, più lungo.
+  for (let k = i - 1; k >= Math.max(0, i - 5); k--) {
+    if (/\p{L}{3}/u.test(righe[k])) continue;
+    const m = righe[k].match(/(?<![\dA-Z.,\/-])\d{5}(?![\dA-Z.,\/-])/i);
+    if (m) return m[0];
+  }
+  for (let k = i - 1; k >= Math.max(0, i - 7); k--) {
+    const r = righe[k].toUpperCase().replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, ' ');
+    for (const m of r.matchAll(/(?:\b[A-Z]{1,4}[ -]?)?\d[\dOIL]*(?:[ .\/-]{1,3}[\dOIL]*\d[\dOIL]*)*(?:[ -]?[A-Z]{1,2}\b)?/g)) {
+      const c = m[0].replace(/[^A-Z0-9]/g, '').replace(/^(?:RACC|NR|N|COD)(?=\d)/, '');
+      if ((c.match(/\d/g) || []).length >= 6) return c;
+    }
+  }
+  return '';
+}
+// Per il confronto: lettere e cifre che la lettura confonde contano uguali.
+export const chiaveCodice = (c) => (c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+
+// Stesso codice = stessa raccomandata. conflitto: gli indirizzi, letti bene, sono diversi: decide la persona.
+export function trovaDoppione(t, tutte) {
+  const vecchia = tutte.find((x) => x.id !== t.id && x.codici?.some((c) => t.codici?.includes(c)));
+  if (!vecchia) return null;
+  const altri = vecchia.nome && t.nome && !stessoNome(vecchia.nome, t.nome); // stessa casa, persone diverse: forse il codice è letto male
+  const conflitto = altri || (vecchia.stato === 'pronta' && t.stato === 'pronta' && !stessoLuogo(vecchia, t));
+  return { vecchia, conflitto };
+}
+
+// Porta nella vecchia ciò che la nuova ha in più. Un esito di un giorno passato va tra i precedenti e la tappa si riapre.
+export function fondi(vecchia, nuova, inizioOggi) {
+  if (vecchia.stato !== 'pronta' && nuova.stato === 'pronta') {
+    Object.assign(vecchia, { via: nuova.via, civico: nuova.civico, comune: nuova.comune, stato: 'pronta' });
+    delete vecchia.foto;
+  }
+  for (const k of ['codice', 'nome', 'via', 'civico', 'comune', 'nota']) vecchia[k] ||= nuova[k] || '';
+  vecchia.codici = [...new Set([...(vecchia.codici || []), ...(nuova.codici || [])])];
+  if (vecchia.esito && (nuova.esito || vecchia.quando < inizioOggi)) {
+    (vecchia.precedenti ??= []).push({ esito: vecchia.esito, quando: vecchia.quando, gps: vecchia.gps });
+    for (const k of ['esito', 'quando', 'gps', 'ordine']) delete vecchia[k];
+  }
+  if (nuova.esito) for (const k of ['esito', 'quando', 'gps', 'posto']) if (nuova[k]) vecchia[k] = nuova[k];
+  return vecchia;
+}
+
+export function stessoNome(a, b) {
+  const [corto, lungo] = [parole(a), parole(b)].sort((x, y) => x.length - y.length);
+  return corto.length > 0 && corto.every((n) => lungo.some((x) => somiglianza(x, n) >= 0.8));
+}
+
+// Nomi più comuni: servono solo a scegliere tra due letture diverse, mai a cambiare un nome letto.
+const NOMI = new Set(('MARIO MARIA ANNA GIUSEPPE GIUSEPPINA ANTONIO ANTONIETTA ANTONELLA ROSA ROSARIA ROSANNA LUIGI LUIGIA LUISA CARMELA CARMELO CARMINE VINCENZO VINCENZA ANGELA ANGELO GERARDO GERARDINA FILOMENA RAFFAELE RAFFAELLA GIOVANNI GIOVANNA MICHELE MICHELA TERESA DOMENICO DOMENICA LUCIA LUCIANO ASSUNTA FRANCESCO FRANCESCA SALVATORE PASQUALE PASQUALINA GENNARO CIRO ELENA ELISA CATERINA CONCETTA IMMACOLATA PATRIZIA PAOLO PAOLA PIETRO MARCO MATTEO LUCA ANDREA ALESSANDRO ALESSANDRA STEFANO STEFANIA ROBERTO ROBERTA SERGIO CLAUDIO CLAUDIA DANIELE DANIELA SIMONE SARA LAURA CHIARA FEDERICA FEDERICO VALENTINA MARTINA GIULIA GIORGIO FABIO MASSIMO MAURIZIO BRUNO BRUNA NICOLA RITA ADELE IDA ALDO ALFONSO ALFREDO ARMANDO ATTILIO AMALIA AMELIA CARLO CARLA COSIMO DONATO DONATA EMILIA EMILIO ENRICO ENZO ERNESTO EUGENIO FAUSTO FELICE FERDINANDO FIORELLA FRANCO FRANCA GABRIELE GAETANO GAETANA GERMANO GIACOMO GIANLUCA GIANLUIGI GIUSTINA GRAZIA GUIDO IOLANDA IRENE ISABELLA IVANA LEONARDO LIDIA LILIANA LOREDANA LORENZO LUCREZIA MARCELLO MARGHERITA MARILENA MARTA MONICA NADIA NAZARIO NUNZIA NUNZIO OFELIA OLGA PALMA RENATO ROCCO SABATO SABRINA SANDRO SEBASTIANO SILVANA SILVIA SILVIO SONIA TIZIANA UMBERTO VALERIA VALERIO VERONICA VITO VITTORIA VITTORIO').split(' '));
+const votoNome = (n) => { const p = parole(n); if (/WWW|INTEGRA/.test(p.join(' '))) return -9; return p.length < 2 ? p.length - 2 : p.some((x) => NOMI.has(x)) - p.filter((x) => x.length < 3 && !/^(DE|DI|LO|LA|LE|DA|D)$/.test(x)).length; };
+const nomeMigliore = (a, b) => (votoNome(b) - votoNome(a) || (stessoNome(a, b) ? parole(b).join('').length - parole(a).join('').length : 0)) > 0 ? b : a; // a parità, quello con più lettere: la prima a volte si perde
+// Due letture della stessa foto: ognuna completa l'altra. Se non sono d'accordo sull'indirizzo, decide la persona.
+export function unisciLetture(a, b) {
+  if (!b.via || (a.via && a.sicuro && !b.sicuro)) return { ...a, codice: [a.codice, b.codice].find((c) => /^\d{5}$/.test(c)) || a.codice || b.codice, nome: nomeMigliore(a.nome, b.nome) };
+  if (!a.via || (b.sicuro && !a.sicuro)) return unisciLetture(b, { ...a, via: '' });
+  const nome = nomeMigliore(a.nome, b.nome), stessa = a.via === b.via && a.comune === b.comune;
+  return { ...a, codice: [a.codice, b.codice].find((c) => /^\d{5}$/.test(c)) || a.codice || b.codice, nome, civico: a.civico || (stessa ? b.civico : ''), sicuro: stessa && a.civico === b.civico && a.sicuro };
+}
+
+// zone = { "Centola": { vie: {...}, frazioni: ["Palinuro"] } }. Dice quale comune, o sua frazione, è nominato nelle parole.
+const nomiZona = new Map();
+const paroleDi = (n) => { if (!nomiZona.has(n)) nomiZona.set(n, parole(n)); return nomiZona.get(n); };
+function trovaLuogo(p, luogo) { // punteggio del luogo nelle parole: a parità vince il nome più lungo, poi quello che viene prima
+  const n = paroleDi(luogo);
+  let meglio = 0;
+  for (let i = 0; i + n.length <= p.length; i++) {
+    let v = 1;
+    for (let k = 0; k < n.length && v >= 0.8; k++) v = Math.abs(p[i + k].length - n[k].length) > 2 ? 0 : Math.min(v, somiglianza(p[i + k], n[k]));
+    if (v >= 0.8 && (v === 1 || n.join('').length > 4)) meglio = Math.max(meglio, v + n.length / 100 - i / 10000);
+  }
+  return meglio;
+}
+export function comuneIn(p, zone) {
+  let meglio = '', punti = 0;
+  for (const c of Object.keys(zone)) { const v = trovaLuogo(p, c); if (v > punti) { punti = v; meglio = c; } }
+  if (meglio) return meglio;
+  for (const [c, z] of Object.entries(zone)) {
+    for (const f of z.frazioni || []) {
+      const v = trovaLuogo(p, f);
+      if (v < 0.86) continue; // le frazioni sono migliaia: "di fronte" non è "Fonte"
+      if (v > punti) { punti = v; meglio = c; } else if (v && v === punti && meglio !== c) meglio = ''; // stessa frazione in due comuni
+    }
+  }
+  return meglio;
+}
+export const stessoLuogo = (a, b) => chiave(a.via, a.civico) === chiave(b.via, b.civico)
+  && (!a.comune || !b.comune || chiave(a.comune) === chiave(b.comune)); // comune non indicato: vale per tutti
+
+// Dal testo letto sulla busta a nome, via, civico e comune. sicuro=false: va controllato a mano.
+export function trovaIndirizzo(testo, zone) {
+  const grezze = testo.split('\n').filter((r) => parole(r).length);
+  const righe = grezze.map(parole);
+  // Prima solo nei comuni nominati: più veloce e meno errori. Se non basta, in tutti.
+  const nominati = Object.fromEntries(righe.map((r) => comuneIn(r, zone)).filter(Boolean).map((c) => [c, zone[c]]));
+  const stretta = cerca(grezze, righe, nominati, zone);
+  return stretta?.sicuro || (stretta && stretta.letto) ? pulito(stretta) : pulito(cerca(grezze, righe, zone, zone)
+    || { codice: codiceSopra(grezze, grezze.length), nome: '', via: '', civico: '', comune: '', vecchia: '', sicuro: false });
+}
+const pulito = ({ letto, ...r }) => r;
+function cerca(grezze, righe, dove, zone) {
+  const trovate = new Map(), seguito = [];
+  righe.forEach((riga, i) => {
+    // Senza "via" e senza numeri è più facile che sia il nome: "Foggia Mario" non è "Via E. A. Mario".
+    const forseNome = !riga.some((x) => TIPI[x] || /\d/.test(x)) ? 0.3 : 0;
+    for (const [comune, z] of Object.entries(dove)) {
+      for (const nome in z.vie) {
+        const c = confronta(riga, nome);
+        if (!c) continue;
+        const letto = ((seguito[i] ??= {})[c.pos] ??= comuneIn([...riga.slice(c.pos + 1), '|', ...(righe[i + 1] || []), '|', ...(righe[i + 2] || [])], zone));
+        const via = z.vie[nome].ora || nome, k = comune + '|' + via;
+        const punti = c.punti + (letto === comune ? 0.1 : 0) - forseNome;
+        if (!(trovate.get(k)?.punti >= punti)) trovate.set(k, { via, vecchia: via === nome ? '' : nome, comune, letto, tipo: c.tipo, civico: civicoDopo(riga, c.pos), punti, i });
+      }
+    }
+  });
+  const [prima, seconda] = [...trovate.values()].sort((a, b) => b.punti - a.punti);
+  if (!prima) return null;
+  const unica = [...trovate.values()].filter((x) => x.via === prima.via).length === 1;
+  const comune = prima.letto === prima.comune || (!prima.letto && unica) ? prima.comune : prima.letto;
+  const sicuro = prima.punti >= 0.85 && prima.tipo && prima.letto === prima.comune && !!prima.civico && !(seconda && prima.punti - seconda.punti < 0.05);
+  return { codice: codiceSopra(grezze, prima.i), nome: nomeSopra(grezze, prima.i), via: prima.via, civico: prima.civico, comune, vecchia: prima.vecchia, sicuro, letto: prima.letto === prima.comune };
+}
+
+// zona.vie = { "Via Roma": { c: [lat, lon], n: { "12": [lat, lon] } } }
+export function costruisciZona(elementi) {
+  const vie = {};
+  const prendi = (nome) => (vie[nome] ??= { p: [], n: {} });
+  const nomi = new Map();
+  const punto = (e) => (e.center ? [e.center.lat, e.center.lon] : [e.lat, e.lon]);
+  for (const e of elementi) {
+    if (!e.tags?.highway || !e.tags.name) continue;
+    prendi(e.tags.name).p.push(punto(e));
+    nomi.set(chiave(e.tags.name), e.tags.name);
+  }
+  for (const e of elementi) {
+    const via = e.tags?.['addr:street'], num = e.tags?.['addr:housenumber'];
+    if (!via || !num) continue;
+    const nome = nomi.get(chiave(via)) || via;
+    nomi.set(chiave(via), nome);
+    prendi(nome).n[parole(num).join('')] = punto(e);
+  }
+  // Contrade e località: spesso l'indirizzo è solo quello.
+  for (const e of elementi) {
+    if (e.tags?.place && e.tags.name && e.lat != null) {
+      const nome = TIPI[parole(e.tags.name)[0]] ? e.tags.name : `Località ${e.tags.name}`;
+      if (!nomi.has(chiave(nome))) { nomi.set(chiave(nome), nome); prendi(nome).p.push(punto(e)); }
+    }
+  }
+  for (const v of Object.values(vie)) {
+    const punti = v.p.length ? v.p : Object.values(v.n);
+    v.c = [0, 1].map((k) => punti.reduce((s, x) => s + x[k], 0) / punti.length);
+    delete v.p;
+  }
+  return vie;
+}
+
+export const frazioniDa = (elementi) => [...new Set(elementi.filter((e) => /^(town|village|hamlet|suburb)$/.test(e.tags?.place) && e.tags.name).map((e) => e.tags.name))];
+
+// I civici possono essere un testo compatto "12:dlat:dlon 14B:…", in centomillesimi di grado dal centro della via.
+const aperti = new WeakMap(), indici = new WeakMap();
+export function civici(v) {
+  if (typeof v.n !== 'string') return v.n || {};
+  if (!aperti.has(v)) aperti.set(v, Object.fromEntries(v.n.split(' ').filter(Boolean).map((x) => { const [n, a, b] = x.split(':'); return [n, [v.c[0] + a / 1e5, v.c[1] + b / 1e5]]; })));
+  return aperti.get(v);
+}
+export const compatta = (v) => ({ c: v.c.map((x) => +x.toFixed(5)), n: Object.entries(v.n).map(([n, p]) => `${n}:${Math.round((p[0] - +v.c[0].toFixed(5)) * 1e5)}:${Math.round((p[1] - +v.c[1].toFixed(5)) * 1e5)}`).join(' ') });
+export const quanti = (v) => (typeof v.n === 'string' ? (v.n ? v.n.split(' ').length : 0) : Object.keys(v.n || {}).length);
+function viaDi(z, via) { // la via con quel nome, anche scritto in altro modo o vecchio
+  if (!indici.has(z.vie)) indici.set(z.vie, new Map(Object.keys(z.vie).map((v) => [chiave(v), v])));
+  const nome = z.vie[via] ? via : indici.get(z.vie).get(chiave(via));
+  return nome && (z.vie[nome].ora ? z.vie[z.vie[nome].ora] : z.vie[nome]);
+}
+
+export function posizione(via, civico, zone = {}, storico = [], comune = '') {
+  const visto = civico && storico.findLast((s) => s.gps && !s.posto && s.gps.acc <= 40 && s.esito !== 'errato' && stessoLuogo(s, { via, civico, comune }));
+  if (visto) return { lat: visto.gps.lat, lon: visto.gps.lon, precisione: 'civico' };
+  // Stessa via in più comuni e comune ignoto: meglio non indovinare.
+  const con = (comune ? (zone[comune] ? [zone[comune]] : []) : Object.values(zone)).map((z) => viaDi(z, via)).filter(Boolean);
+  if (con.length !== 1) return { lat: null, lon: null, precisione: 'nessuna' };
+  const v = con[0], n1 = civici(v);
+  const da = (p, precisione) => ({ lat: p[0], lon: p[1], precisione });
+  const num = parole(civico || '').join('');
+  if (num && n1[num]) return da(n1[num], 'civico');
+  const n = parseInt(num, 10);
+  const vicino = Object.keys(n1).map((x) => [x, Math.abs(parseInt(x, 10) - n)])
+    .filter(([x, d]) => d <= 20 && parseInt(x, 10) % 2 === n % 2).sort((a, b) => a[1] - b[1])[0];
+  if (vicino) return da(n1[vicino[0]], 'vicino');
+  return v.c ? da(v.c, 'via') : { lat: null, lon: null, precisione: 'nessuna' };
+}
+
+export function metri(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+
+export function lunghezza(tappe, partenza) {
+  let prima = partenza, tot = 0;
+  for (const t of tappe) { if (prima) tot += metri(prima, t); prima = t; }
+  return tot;
+}
+
+// ponytail: distanze in linea d'aria, niente sensi unici. Se non basta: matrice stradale di OpenRouteService.
+export function ordina(tappe, partenza) {
+  const resto = tappe.filter((t) => t.lat != null), senza = tappe.filter((t) => t.lat == null);
+  const giro = [];
+  let qui = partenza || resto[0];
+  while (resto.length) {
+    let m = 0;
+    resto.forEach((t, i) => { if (metri(qui, t) < metri(qui, resto[m])) m = i; });
+    qui = resto.splice(m, 1)[0];
+    giro.push(qui);
+  }
+  const d = (a, b) => (a && b ? metri(a, b) : 0);
+  for (let meglio = true, volte = 0; meglio && volte < 50; volte++) {
+    meglio = false;
+    for (let i = 0; i < giro.length - 1; i++) {
+      for (let j = i + 1; j < giro.length; j++) {
+        const a = i ? giro[i - 1] : partenza, z = giro[j + 1];
+        if (d(a, giro[j]) + d(giro[i], z) < d(a, giro[i]) + d(giro[j], z) - 0.01) {
+          giro.splice(i, j - i + 1, ...giro.slice(i, j + 1).reverse());
+          meglio = true;
+        }
+      }
+    }
+  }
+  return [...giro, ...senza];
+}
+
+export function sposta(lista, da, a) {
+  const l = [...lista];
+  l.splice(Math.max(0, Math.min(l.length - 1, a)), 0, ...l.splice(da, 1));
+  return l;
+}
+// Mette una tappa nuova dove allunga meno il giro, senza toccare l'ordine delle altre.
+export function inserisci(giro, t, partenza) {
+  const d = (a, b) => (a?.lat != null && b?.lat != null ? metri(a, b) : 0);
+  let dove = giro.length, meno = Infinity;
+  if (t.lat != null) {
+    for (let i = 0; i <= giro.length; i++) {
+      const a = i ? giro[i - 1] : partenza, z = giro[i], costo = d(a, t) + d(t, z) - d(a, z);
+      if (a?.lat == null && z?.lat == null) continue;
+      if (costo < meno) { meno = costo; dove = i; }
+    }
+  }
+  return [...giro.slice(0, dove), t, ...giro.slice(dove)];
+}
+// Google Maps accetta poche fermate per volta. Buste di fila allo stesso punto sono una fermata sola.
+export function gruppi(tappe, fermate = 10) {
+  const l = [];
+  let ultimo = '';
+  tappe.forEach((t, i) => {
+    if (t.lat == null) return;
+    const qui = `${t.lat.toFixed(6)},${t.lon.toFixed(6)}`;
+    if (!l.length || (qui !== ultimo && l.at(-1).punti.length >= fermate)) l.push({ da: i + 1, punti: [] });
+    if (qui !== l.at(-1).punti.at(-1)) l.at(-1).punti.push(qui);
+    l.at(-1).a = i + 1; ultimo = qui;
+  });
+  return l;
+}
+// Senza partenza Google Maps parte da dove si trova il telefono.
+export const linkMaps = (punti, partenza) => 'https://www.google.com/maps/dir/?' + new URLSearchParams({
+  api: 1, travelmode: 'driving', ...(partenza ? { origin: `${partenza.lat},${partenza.lon}` } : {}), destination: punti.at(-1),
+  ...(punti.length > 1 ? { waypoints: punti.slice(0, -1).join('|') } : {}),
+});
+
+export const avvisi = (tappa, storico) => storico.filter((s) => s.id !== tappa.id && ESITI[s.esito]?.nonTrovato
+  && stessoLuogo(s, tappa)
+  && !(s.nome && tappa.nome && !stessoNome(s.nome, tappa.nome)));
+
+// Posti diversi registrati per l'indirizzo scritto sulla busta. certo = il nome coincide, oppure il posto vale per tutti.
+export function postiPer(tappa, posti, testo = '') {
+  const possibili = posti.filter((p) => p.via && stessoLuogo(p, tappa)
+    && !(p.nome && tappa.nome && !stessoNome(p.nome, tappa.nome)));
+  const lette = parole(testo);
+  const combacia = (p) => parole(p.nome || '').every((n) => lette.some((x) => somiglianza(x, n) >= 0.8));
+  const conNome = possibili.filter((p) => parole(p.nome || '').length && combacia(p));
+  return { possibili, certo: conNome.at(-1) || possibili.filter((p) => !parole(p.nome || '').length).at(-1) };
+}
+
+// Frase dettata: "Rossi Mario via Roma 12 trovato in via Verdi 8" -> nome, via, civico, dove.
+export function daVoce(frase, zone) {
+  const [prima, ...dopo] = frase.trim().split(/[\s,]+(?:l['’]ho\s+)?(?:trovat[oa]|consegnat[oa]|adesso sta|ora sta|sta|abita)\s+(?=(?:a|al|allo|alla|all['’]|in|nel|nella|da|dal|dalla|presso|di fronte|difronte|vicino)(?:\s|['’]|\p{L}))/iu);
+  const dove = dopo.join(' ').replace(/^(?:a|in)\s+(?=\p{L})/iu, '').trim();
+  const p = prima.split(/\s+/);
+  const i = p.findIndex((x) => TIPI[parole(x).join('')] && x.length > 1);
+  if (i < 0) return { nome: prima.replace(/[\s,]+$/, ''), via: '', civico: '', comune: '', dove };
+  const nome = p.slice(0, i).join(' ').replace(/[\s,]+$/, ''), resto = p.slice(i).join(' ').replace(/\bnumero\s+(?=\d)/i, '');
+  const t = trovaIndirizzo(resto, zone);
+  if (t.via) return { nome, via: t.via, civico: t.civico, comune: t.comune, dove };
+  const m = resto.match(/^(.*?\D)[\s,]+(\d{1,4}(?:\s*\/?\s*[a-z])?)$/i); // via non in mappa: resta com'è stata detta
+  return { nome, via: (m ? m[1] : resto).replace(/[\s,]+$/, ''), civico: m ? m[2] : '', comune: '', dove };
+}
