@@ -447,6 +447,26 @@ export function postiPer(tappa, posti, testo = '') {
   return { possibili, certo: conNome.at(-1) || possibili.filter((p) => !parole(p.nome || '').length).at(-1) };
 }
 
+// Busta senza civico: cosa si sa già della stessa persona nella stessa via. archivio = buste e posti diversi, dal più vecchio.
+// Nome e cognome devono essere uguali lettera per lettera: qui si compila un indirizzo, e Mario non è Maria.
+export const senzaCivico = (t) => /^(SNC?)?$/.test(parole(t.civico || '').join(''));
+export function dallArchivio(t, archivio) {
+  const nome = parole(t.nome || '');
+  if (nome.length < 2 || !t.via || !senzaCivico(t)) return {};
+  const uguali = archivio.filter((x) => {
+    const n = parole(x.nome || ''), [corto, lungo] = n.length < nome.length ? [n, nome] : [nome, n];
+    return x.id !== t.id && x.via && !['errato', 'incompleto'].includes(x.esito) && corto.length > 1 && corto.every((p) => lungo.includes(p)) && stessoLuogo({ ...x, civico: '' }, { ...t, civico: '' });
+  });
+  const con = uguali.filter((x) => !senzaCivico(x)), diversi = (l) => new Set(l).size;
+  if (con.length) {
+    const comuni = con.map((x) => x.comune).filter(Boolean);
+    if (diversi(con.map((x) => chiave('', x.civico))) > 1 || diversi(comuni.map((c) => chiave(c))) > 1) return { piu: [...new Set(con.map((x) => x.civico))] };
+    return { civico: con.at(-1).civico, comune: t.comune || comuni[0] || '' };
+  }
+  const x = uguali.findLast((y) => y.gps && !y.posto && y.gps.acc <= 40); // nessun civico neanche in archivio: vale il punto della consegna
+  return x ? { gps: { lat: x.gps.lat, lon: x.gps.lon } } : {};
+}
+
 // Frase dettata: "Rossi Mario via Roma 12 trovato in via Verdi 8" -> nome, via, civico, dove.
 export function daVoce(frase, zone) {
   const [prima, ...dopo] = frase.trim().split(/[\s,]+(?:l['’]ho\s+)?(?:trovat[oa]|consegnat[oa]|adesso sta|ora sta|sta|abita)\s+(?=(?:a|al|allo|alla|all['’]|in|nel|nella|da|dal|dalla|presso|di fronte|difronte|vicino)(?:\s|['’]|\p{L}))/iu);

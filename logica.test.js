@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
+import { dallArchivio, unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
 
 const VIE = ['Via Roma', 'Piazza Roma', 'Via Giuseppe Garibaldi', 'Viale della Libertà', 'Via XX Settembre', 'Via 4 Novembre', 'Via Giuseppe Mazzini'];
 const Z = (vie, frazioni = []) => ({ vie: Object.fromEntries(vie.map((v) => [v, { c: [1, 1], n: {} }])), frazioni });
@@ -263,4 +263,18 @@ test('orari: solo consegne alla stessa persona, fascia da 3 in su', () => {
   assert.equal(orari(io, [alle(8), alle(11), alle(17)]).solito, null); // sparsi: non si inventa una fascia
   assert.equal(orari(io, [alle(12), alle(12), alle(12)]).volte.length, 1); // tre buste, una visita
   assert.equal(orari(io, [alle(8, { esito: 'assente' }), alle(8, { nome: 'Bianchi Anna' }), alle(8, { civico: '2' }), alle(8, { posto: 'p' }), io]).volte.length, 0);
+});
+
+test('stessa persona senza civico: i dati arrivano dall\'archivio', () => {
+  const b = (id, nome, civico, altro) => ({ id, nome, via: 'Via Roma', civico, comune: 'Agropoli', ...altro }), io = b('io', 'Rossi Mario', '');
+  const gps = { lat: 40, lon: 15, acc: 5 };
+  assert.deepEqual(dallArchivio(io, [b('a', 'MARIO ROSSI', '12')]), { civico: '12', comune: 'Agropoli' });
+  assert.equal(dallArchivio({ ...io, civico: 'SNC' }, [b('a', 'Rossi Mario', '12')]).civico, '12');
+  assert.equal(dallArchivio({ ...io, comune: '' }, [b('a', 'Rossi Mario', '12')]).comune, 'Agropoli');
+  assert.equal(dallArchivio(io, [b('a', 'Rossi Mario', '12'), b('b', 'Rossi Mario', '12', { comune: '' })]).civico, '12');
+  assert.deepEqual(dallArchivio(io, [b('a', 'Rossi Mario', '12'), b('b', 'Rossi Mario', '30')]), { piu: ['12', '30'] }); // non si indovina
+  assert.deepEqual(dallArchivio(io, [b('a', 'Rossi Mario', '', { gps })]), { gps: { lat: 40, lon: 15 } });
+  for (const x of [b('a', 'Rossi Maria', '12'), b('a', 'Rossi', '12'), b('a', 'Rossi Mario', '12', { comune: 'Capaccio' }), b('a', 'Rossi Mario', '12', { via: 'Via Verdi' }), b('a', 'Rossi Mario', '12', { esito: 'errato' }), b('io', 'Rossi Mario', '12')]) assert.deepEqual(dallArchivio(io, [x]), {});
+  assert.deepEqual(dallArchivio({ ...io, civico: '3' }, [b('a', 'Rossi Mario', '12')]), {}); // il civico scritto non si tocca
+  assert.deepEqual(dallArchivio({ ...io, nome: '' }, [b('a', '', '12')]), {});
 });

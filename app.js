@@ -1,6 +1,6 @@
 import { leggiBusta, conTesseract } from './lettura.js';
 import { disegna } from './mappa.js';
-import { sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
+import { sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -60,10 +60,20 @@ const inLettura = () => [...tappe.values()].filter((t) => t.stato === 'lettura')
 // Dove andare davvero: il posto diverso registrato, se c'è, altrimenti l'indirizzo scritto.
 function colloca(t, p) {
   Object.assign(t, posizione(t.via, t.civico, zone, storico(), t.comune));
+  const { gps } = dallArchivio(t, storico());
+  if (gps) Object.assign(t, gps, { precisione: 'civico' });
   delete t.posto;
   if (p) { t.posto = p.id; if (p.lat != null) Object.assign(t, { lat: p.lat, lon: p.lon, precisione: p.precisione || 'civico' }); }
   return t;
 }
+// Civico che manca sulla busta: se in archivio c'è la stessa persona si copia, e con lui arrivano posizione, posto diverso, note e avvisi.
+function riconosci(t) {
+  const { civico, comune, piu } = dallArchivio(t, [...posti, ...[...tappe.values()].filter((x) => x.stato === 'pronta')]);
+  if (civico) Object.assign(t, { civico, comune, archivio: 'si' });
+  else if (piu) t.archivio = piu.join(', ');
+}
+const mostraArchivio = (t) => (!t.archivio ? '' : t.archivio === 'si' ? `<span class="altrove">Stessa persona in archivio: civico ${esc(t.civico)} preso da lì, sulla busta non c'è o non si legge.</span>`
+  : `<span class="avviso">Stessa persona in archivio con più civici (${esc(t.archivio)}): scegli tu.</span>`);
 // Senza GPS: se "dove" è un indirizzo, la posizione viene dalla mappa. Il comune si ricava dal testo.
 function completa(p) {
   p.comune ||= comuneIn(p.dove.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^A-Z0-9]+/), zone);
@@ -183,6 +193,7 @@ async function registra(t, esito, barre) {
   if (!tappe.has(t.id) || t.stato !== 'lettura') return; // eliminata o già corretta a mano
   Object.assign(t, { codice, codici: codice ? [chiaveCodice(codice)] : [], nome: esito.nome, via: esito.via, civico: esito.civico, comune: esito.comune, nota: esito.vecchia ? `Sulla busta: ${esito.vecchia} (altro nome)` : t.nota, stato: esito.dubbi.length ? 'controllare' : 'pronta', dubbi: esito.dubbi });
   t.letto = { codice, nome: t.nome, via: t.via, civico: t.civico, comune: t.comune }; // la prima lettura resta, per confrontarla con le correzioni
+  riconosci(t);
   if (!t.esito) colloca(t, postiPer(t, posti, esito.testo || '').certo);
   const id = t.id, doppia = trovaDoppione(t, [...tappe.values()]);
   if (doppia?.conflitto) t.stato = 'controllare';
@@ -633,6 +644,7 @@ function modulo(t, inFila) {
   f.innerHTML = `<h2 style="margin-top:0">${t.creato ? 'Modifica i dati' : 'Nuova raccomandata'}</h2>
     ${foto ? '<img class="busta" alt="Foto della busta">' : ''}<form>
     ${t.dubbi?.length ? `<span class="avviso">Confronta con la foto: ${t.dubbi.join(', ')}</span>` : ''}
+    ${mostraArchivio(t)}
     ${dettaTutto('Rossi Mario via Roma 12 Agropoli')}
     ${doppia ? `<span class="avviso">Stesso codice di: ${indirizzo(doppia.vecchia)} ${esc(doppia.vecchia.nome)}</span>` : ''}
     <label for="fcod">Codice raccomandata</label><input id="fcod" autocomplete="off" autocapitalize="characters" value="${esc(t.codice)}">
@@ -650,9 +662,12 @@ function modulo(t, inFila) {
     e.preventDefault();
     if (Date.now() - cambiata < 600) return;
     const via = $('#fvia').value.trim(), civico = $('#fciv').value.trim();
-    const codice = $('#fcod').value.trim();
+    const codice = $('#fcod').value.trim(), prima = t.civico;
     if (codice !== (t.codice || '')) { t.codici = codice ? [chiaveCodice(codice)] : []; delete t.separata; }
     Object.assign(t, { codice, nome: $('#fnome').value.trim(), via, civico, comune: $('#fcom').value.trim(), nota: $('#fnota').value.trim(), stato: 'pronta' });
+    const visto = t.archivio; // già proposto: se il civico è stato cambiato o tolto a mano, vale la mano
+    if (visto && (visto !== 'si' || civico !== prima)) t.archivio = '';
+    if (visto === undefined) riconosci(t);
     if (!t.esito) colloca(t, postiPer(t, posti, `${t.nome} ${t.nota}`).certo);
     t.id ??= crypto.randomUUID(); t.creato ??= Date.now(); t.giorno ??= oggi();
     delete t.foto; delete t.dubbi;
@@ -663,7 +678,7 @@ function modulo(t, inFila) {
       await unisci(d.vecchia, t);
     } else { if (d) t.separata = true; await salva(t); }
     const salvata = tappe.get(uguale ? d.vecchia.id : t.id);
-    if (!uguale) avvisa('Dati salvati.');
+    if (!uguale) avvisa(t.archivio === 'si' && !civico ? `Dati salvati. Civico ${t.civico} preso dall'archivio: stessa persona.` : 'Dati salvati.');
     if (!salvata.esito && (inFila ? e.submitter?.value === 'esito' : fila.length)) scheda(salvata); else avanti(t.id);
   };
   if (!f.open) f.showModal(); f.scrollTop = 0;
@@ -683,7 +698,7 @@ function scheda(t, finito) {
     ${a.map((s) => `<span class="avviso">${ESITI[s.esito].nome}, ${dataOra(s.quando)}${s.nota ? ': ' + esc(s.nota) : ''}</span>`).join('')}
     ${posto ? `<span class="altrove">Vai a: ${esc(posto.dove)}${posto.nome ? ` (${esc(posto.nome)})` : ''}</span>` : ''}
     ${t.esito ? '' : forse.map((p) => `<button class="largo" style="margin-top:8px" data-a="usaPosto" data-id="${t.id}" data-p="${p.id}">È per ${esc(p.nome || 'tutti')}: vai a ${esc(p.dove)}</button>`).join('')}
-    ${stessoPosto(t)}${mostraNota(t)}${t.esito ? '' : mostraOrari(t)}
+    ${mostraArchivio(t)}${stessoPosto(t)}${mostraNota(t)}${t.esito ? '' : mostraOrari(t)}
     <details class="note" ${t.nota ? 'open' : ''}><summary>Note</summary><label for="nota">Nota su questa busta (facoltativa)</label><input id="nota" autocomplete="off" value="${esc(t.nota)}">
       ${t.via ? `<button class="largo" style="margin-top:8px" data-a="notaPosto" data-id="${t.id}">${notaDi(t) ? 'Cambia la nota' : 'Aggiungi una nota'} sull'indirizzo</button>` : ''}</details>
     <h2 class="esito">Consegnata</h2>${esiti(t, true)}
