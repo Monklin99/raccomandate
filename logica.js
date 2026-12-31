@@ -276,6 +276,38 @@ function viaDi(z, via) { // la via con quel nome, anche scritto in altro modo o 
   return nome && (z.vie[nome].ora ? z.vie[z.vie[nome].ora] : z.vie[nome]);
 }
 
+// Altri nomi della stessa strada: quelli della mappa ("ora" = nome di oggi) più quelli aggiunti a mano, nomi = [{ via, comune, nome }].
+const gemelle = new WeakMap();
+const zonaDi = (comune, zone) => zone[comune] || zone[Object.keys(zone).find((c) => comune && chiave(c) === chiave(comune))];
+export function altriNomi(t, zone, nomi = []) {
+  if (!t.via) return [];
+  const z = zonaDi(t.comune, zone), qui = chiave(t.via), l = new Map();
+  if (z) {
+    if (!gemelle.has(z.vie)) {
+      const m = new Map();
+      for (const v in z.vie) if (z.vie[v].ora) { const k = chiave(z.vie[v].ora), g = m.get(k) || [z.vie[v].ora]; g.push(v); for (const x of g) m.set(chiave(x), g); }
+      gemelle.set(z.vie, m);
+    }
+    const p = parole(t.via), dentro = (x, y) => x.every((w) => y.includes(w));
+    // "Via Gramsci" per "Via Antonio Gramsci" è lo stesso nome più corto: non serve mostrarlo.
+    for (const v of gemelle.get(z.vie).get(qui) || []) if (z.vie[v]?.mio || !(dentro(parole(v), p) || dentro(p, parole(v)))) l.set(chiave(v), v);
+  }
+  for (const n of nomi) {
+    if (chiave(n.comune) !== chiave(t.comune || '')) continue;
+    if (chiave(n.via) === qui) l.set(chiave(n.nome), n.nome); else if (chiave(n.nome) === qui) l.set(chiave(n.via), n.via);
+  }
+  l.delete(qui);
+  return [...l.values()];
+}
+// I nomi aggiunti a mano entrano tra le vie, così la lettura delle buste li riconosce. Un nome che è già di un'altra via resta solo da mostrare.
+export function conNomi(zone, nomi) {
+  for (const z of Object.values(zone)) if (Object.values(z.vie).some((v) => v.mio)) z.vie = Object.fromEntries(Object.entries(z.vie).filter(([, v]) => !v.mio));
+  for (const n of nomi) {
+    const z = zonaDi(n.comune, zone), vera = z && Object.keys(z.vie).find((v) => chiave(v) === chiave(n.via));
+    if (vera && !Object.keys(z.vie).some((v) => chiave(v) === chiave(n.nome))) z.vie = { ...z.vie, [n.nome]: { ora: z.vie[vera].ora || vera, mio: true } };
+  }
+}
+
 export function posizione(via, civico, zone = {}, storico = [], comune = '') {
   const visto = civico && storico.findLast((s) => s.gps && !s.posto && s.gps.acc <= 40 && !['errato', 'incompleto'].includes(s.esito) && stessoLuogo(s, { via, civico, comune }));
   if (visto) return { lat: visto.gps.lat, lon: visto.gps.lon, precisione: 'civico' };

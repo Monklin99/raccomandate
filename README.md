@@ -12,6 +12,7 @@ La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Stesso palazzo:** stessa via, civico e comune = una fermata con un numero solo; ogni busta ha il suo esito. Senza civico restano separate.
 - **Prossima tappa:** "Inizia il giro" mostra una fermata per volta. Salta la rimanda in fondo al paese; "Annulla esito" toglie l'ultimo.
 - **Note sull'indirizzo:** ricompaiono su ogni busta per quel posto; entrano nella copia di sicurezza.
+- **Doppio nome:** "Via Roma 4 (Palazzo Verdi)", "Corso Nuovo 3 (anche Via Vecchia)". I nomi vecchi delle strade arrivano dalla mappa; palazzo e altri nomi si scrivono una volta da "Note e nome del palazzo", restano sul telefono ed entrano nella copia di sicurezza. Un altro nome aggiunto a mano viene riconosciuto anche leggendo le buste.
 - **Busta senza civico:** se in archivio c'è la stessa persona (nome e cognome uguali, stessa via e comune) il civico arriva da lì, con posizione, posto diverso, note e avvisi. Va confermato in "Controlla i dati incerti". Con più civici in archivio non sceglie.
 - **Orari:** ora in cui è stato premuto "Consegnata" per quella persona a quell'indirizzo; da 3 giorni diversi in su la fascia di due ore più frequente. Spariscono se si cancellano le lavorate.
 - **Crea percorso:** mappa con le tappe numerate, partenza a scelta, ordine più corto o spostato a mano, apertura in Google Maps a gruppi di 10. Registra esito, ora e GPS. Se una busta ha un posto diverso registrato, il percorso porta lì.

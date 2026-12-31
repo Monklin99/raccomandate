@@ -1,6 +1,6 @@
 import { leggiBusta, conTesseract } from './lettura.js';
 import { disegna } from './mappa.js';
-import { sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
+import { altriNomi, conNomi, sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -26,13 +26,28 @@ if (!zone) { // versione precedente: un comune solo
 const salvaZone = () => usa('altro', 'readwrite', (s) => s.put(zone, 'zone'));
 let posti = (await usa('altro', 'readonly', (s) => s.get('posti'))) || [];
 const salvaPosti = () => usa('altro', 'readwrite', (s) => s.put(posti, 'posti'));
-// Note sull'indirizzo: { via, civico, comune, testo }, valgono per ogni busta di quel posto.
+// Note sull'indirizzo: { via, civico, comune, testo, palazzo }, valgono per ogni busta di quel posto.
 let note = (await usa('altro', 'readonly', (s) => s.get('note'))) || [];
 const notaDi = (t) => (t.via ? note.find((n) => stessoLuogo(n, t)) : null);
-async function salvaNota(t, testo) {
+async function salvaNota(t, testo, palazzo = notaDi(t)?.palazzo || '') {
   note = note.filter((n) => !stessoLuogo(n, t));
-  if (testo) note.push({ via: t.via, civico: t.civico || '', comune: t.comune || '', testo });
+  if (testo || palazzo) note.push({ via: t.via, civico: t.civico || '', comune: t.comune || '', testo, palazzo });
   await usa('altro', 'readwrite', (s) => s.put(note, 'note'));
+}
+// Altri nomi delle strade aggiunti a mano: { via, comune, nome }, uno per strada.
+let nomi = (await usa('altro', 'readonly', (s) => s.get('nomi'))) || [];
+const mioNome = (t) => nomi.find((n) => stessoLuogo(n, { via: t.via, comune: t.comune }));
+async function salvaNome(t, nome) {
+  nomi = nomi.filter((n) => n !== mioNome(t));
+  if (nome) nomi.push({ via: t.via, comune: t.comune, nome });
+  conNomi(zone, nomi);
+  await usa('altro', 'readwrite', (s) => s.put(nomi, 'nomi'));
+}
+// "Via Roma 4 (Palazzo Verdi)", "Corso Armando Diaz 40 (anche Via Armando Diaz)".
+function conDoppio(t) {
+  const altri = altriNomi(t, zone, nomi), palazzo = t.civico && notaDi(t)?.palazzo;
+  const l = [altri.length && `anche ${altri.join(', ')}`, palazzo].filter(Boolean);
+  return `${t.via} ${t.civico || ''}`.trim() + (l.length ? ` (${l.join('; ')})` : '');
 }
 // Partenza scelta ({ nome, lat, lon }; senza nome = dove sono adesso), quando è stato creato il giro, se è stato cambiato a mano.
 const percorso = (await usa('altro', 'readonly', (s) => s.get('percorso'))) || {};
@@ -298,7 +313,7 @@ const VISTE = {
     <h2>Cancella raccomandate</h2><p class="tenue">I Posti diversi e le vie restano. Per cancellarne una sola: aprila, Modifica i dati, Elimina.</p>
     ${Object.entries(DA_CANCELLARE).map(([k, [nome, quali]]) => { const n = quali().length; return `<button class="largo no" style="margin-top:8px" data-a="cancella" data-q="${k}" ${n ? '' : 'disabled'}>${nome} (${n})</button>`; }).join('')}`],
 };
-const indirizzo = (t) => (t.via ? `${esc(t.via)} ${esc(t.civico)}${t.comune ? `, ${esc(t.comune)}` : ''}` : t.stato === 'lettura' ? 'Leggo l\'indirizzo…' : 'Indirizzo non letto');
+const indirizzo = (t) => (t.via ? `${esc(conDoppio(t))}${t.comune ? `, ${esc(t.comune)}` : ''}` : t.stato === 'lettura' ? 'Leggo l\'indirizzo…' : 'Indirizzo non letto');
 // La lettura dura anche 15-20 secondi: senza qualcosa che si muove l'app sembra bloccata.
 const attesa = (t) => (t.stato === 'lettura' ? '<progress aria-label="Lettura della busta in corso" style="display:block;width:100%;height:12px;margin:8px 0"></progress><small class="tenue">Ci vogliono circa 20 secondi. Intanto puoi fotografare la prossima.</small><br>' : '');
 function ultimaFoto() {
@@ -381,7 +396,7 @@ function giro() {
       <div id="tappe">${paesi.map((b) => { const buste = b.tappe.flatMap((f) => f.tappe); return `<h3>${esc(b.nome)} <span class="num">${buste.length}</span>${b.tappe.length < buste.length ? `<small class="tenue">in ${b.tappe.length === 1 ? '1 fermata' : `${b.tappe.length} fermate`}</small>` : ''}${fuori(b.nome, buste)}</h3>${b.tappe.map((f, k) => rigaFermata(f, b.da + k, st)).join('')}`; }).join('')}</div>` : ''}
     ${fatte.length ? `<h2>Fatte oggi</h2>${fatte.map((t) => riga(t)).join('')}` : ''}`;
 }
-const mostraNota = (t) => { const n = notaDi(t); return n ? `<span class="avviso notaposto">Nota sull'indirizzo: ${esc(n.testo)}</span>` : ''; };
+const mostraNota = (t) => { const n = notaDi(t); return n?.testo ? `<span class="avviso notaposto">Nota sull'indirizzo: ${esc(n.testo)}</span>` : ''; };
 function mostraOrari(t) {
   const { volte, solito } = orari(t, storico());
   if (!volte.length) return '';
@@ -391,18 +406,21 @@ function mostraOrari(t) {
 function moduloNota(t) {
   const f = $('#foglio'), n = notaDi(t);
   delete f.dataset.id;
-  f.innerHTML = `<h2 style="margin-top:0">Nota sull'indirizzo</h2><b>${indirizzo(t)}</b>
+  f.innerHTML = `<h2 style="margin-top:0">Palazzo e nota</h2><b>${indirizzo(t)}</b>
     ${t.civico ? '' : '<span class="avviso">Senza numero civico: la nota comparirà su tutte le buste di questa via senza numero.</span>'}
-    <form><label for="nota">Cosa ricordare qui</label><input id="nota" autocomplete="off" value="${esc(n?.testo)}" placeholder="Es. citofono rotto, suonare al vicino, cane">
-    <p class="tenue" style="margin:4px 0">Ricompare su ogni busta per questo indirizzo.${n ? ' Per toglierla svuota il campo.' : ''}</p>
+    <form>${t.civico ? `<label for="npal">Nome del palazzo o condominio</label><input id="npal" autocomplete="off" autocapitalize="words" value="${esc(n?.palazzo)}" placeholder="Es. Palazzo Verdi">` : ''}
+    ${t.comune ? `<label for="naltro">Altro nome della strada</label><input id="naltro" autocomplete="off" autocapitalize="words" value="${esc(mioNome(t)?.nome)}" placeholder="Es. come si chiamava prima">
+    <p class="tenue" style="margin:4px 0">Vale per tutta la strada, a ogni civico.</p>` : ''}
+    <label for="nota">Cosa ricordare qui</label><input id="nota" autocomplete="off" value="${esc(n?.testo)}" placeholder="Es. citofono rotto, suonare al vicino, cane">
+    <p class="tenue" style="margin:4px 0">Ricompare su ogni busta per questo indirizzo. Per togliere qualcosa svuota il campo.</p>
     <button class="pieno largo">Salva</button><button type="button" class="largo" style="margin-top:8px" data-a="tornaScheda" data-id="${t.id}">Indietro</button></form>`;
   microfoni(f);
   f.querySelector('form').onsubmit = async (e) => {
     e.preventDefault();
-    const testo = $('#nota').value.trim();
-    await salvaNota(t, testo);
+    if ($('#naltro')) await salvaNome(t, $('#naltro').value.trim());
+    await salvaNota(t, $('#nota').value.trim(), $('#npal')?.value.trim() || '');
     AZIONI.tornaScheda({ id: t.id });
-    avvisa(testo ? 'Nota salvata per questo indirizzo.' : 'Nota sull\'indirizzo tolta.');
+    avvisa('Salvato per questo indirizzo.');
   };
   if (!f.open) f.showModal(); f.scrollTop = 0;
 }
@@ -422,7 +440,7 @@ function tappaOra() {
   return `<div id="tappa"><div class="riga su"><button data-a="esciGiro">Esci</button>${ultimo}<button data-a="salta">Salta</button></div>
     ${arrivo?.id === f.id ? `<span class="altrove" role="status">${esc(arrivo.testo)}</span>` : ''}
     <p class="tenue">${giri.length === 1 ? 'Ultima fermata' : `Restano ${giri.length} fermate`}, ${esc(paese(f))}</p>
-    <h2 class="grande">${posto ? esc(posto.dove) : `${esc(t.via)} ${esc(t.civico)}`}</h2>
+    <h2 class="grande">${posto ? esc(posto.dove) : esc(conDoppio(t))}</h2>
     ${posto ? `<p class="tenue">Sulla busta: ${indirizzo(t)}</p>` : ''}
     ${t.lat == null ? '<span class="avviso">Via non in mappa: Naviga non c\'è.</span>' : t.precisione === 'via' || t.precisione === 'vicino' ? '<p class="tenue">Posizione stimata</p>' : ''}
     ${mostraNota(t)}${mostraOrari(t)}
@@ -449,7 +467,7 @@ function mostraGiro() {
   $('#giro').innerHTML = giro();
   const { dentro, nuove } = pezzi(), casa = $('#mappa');
   const punti = [...fermate(dentro).map((t, i) => ({ t, n: i + 1 })), ...nuove.map((t) => ({ t }))].filter(({ t }) => t.lat != null)
-    .map(({ t, n }) => ({ n, id: t.id, lat: t.lat, lon: t.lon, descrizione: `${t.via} ${t.civico}${t.tappe?.length > 1 ? `, ${t.tappe.length} buste` : ''}` }));
+    .map(({ t, n }) => ({ n, id: t.id, lat: t.lat, lon: t.lon, descrizione: `${conDoppio(t)}${t.tappe?.length > 1 ? `, ${t.tappe.length} buste` : ''}` }));
   casa.hidden = !punti.length;
   if (!punti.length) return;
   const parte = percorso.partenza?.lat != null && !iniziato() ? percorso.partenza : null;
@@ -538,9 +556,9 @@ document.addEventListener('pointerdown', (e) => {
 });
 function elencoPosti() {
   const q = $('#cercaposto').value.toLowerCase().trim();
-  const l = [...posti].reverse().filter((p) => `${p.nome} ${p.via} ${p.civico} ${p.comune || ''} ${p.dove}`.toLowerCase().includes(q));
+  const l = [...posti].reverse().filter((p) => `${p.nome} ${conDoppio(p)} ${p.comune || ''} ${p.dove}`.toLowerCase().includes(q));
   $('#elencoposti').innerHTML = l.map((p) => `<button class="tappa" data-a="apriPosto" data-id="${p.id}"><span>${p.nome ? `<b>${esc(p.nome)}</b>` : ''}
-    <small>Scritto sulla busta:</small> ${p.via ? `${esc(p.via)} ${esc(p.civico)}${p.comune ? `, ${esc(p.comune)}` : ''}` : 'non indicato'}<br><small>Trovato a:</small> <span class="pos">${esc(p.dove)}</span><br>
+    <small>Scritto sulla busta:</small> ${p.via ? `${esc(conDoppio(p))}${p.comune ? `, ${esc(p.comune)}` : ''}` : 'non indicato'}<br><small>Trovato a:</small> <span class="pos">${esc(p.dove)}</span><br>
     <small>${new Date(p.quando).toLocaleDateString('it-IT')}${p.lat != null ? (p.precisione && p.precisione !== 'civico' ? ', posizione stimata' : ', posizione salvata') : ', senza posizione'}</small></span></button>`).join('')
     || `<div class="carta">${q ? 'Nessun risultato.' : 'Ancora nessun posto registrato.'}</div>`;
 }
@@ -561,7 +579,7 @@ function conti() {
 }
 function trovate() {
   const q = $('#cerca').value.toLowerCase().trim();
-  const l = storico().reverse().filter((t) => `${t.codice || ''} ${t.nome || ''} ${t.via} ${t.civico} ${t.comune || ''} ${t.nota} ${ESITI[t.esito].nome}`.toLowerCase().includes(q));
+  const l = storico().reverse().filter((t) => `${t.codice || ''} ${t.nome || ''} ${conDoppio(t)} ${t.comune || ''} ${t.nota} ${ESITI[t.esito].nome}`.toLowerCase().includes(q));
   $('#trovate').innerHTML = l.slice(0, 50).map((t) => riga(t)).join('') || '<p class="tenue">Nessun risultato.</p>';
 }
 const bollo = (n, testo) => `${n}<span class="sr"> ${testo}</span>`;
@@ -699,8 +717,8 @@ function scheda(t, finito) {
     ${posto ? `<span class="altrove">Vai a: ${esc(posto.dove)}${posto.nome ? ` (${esc(posto.nome)})` : ''}</span>` : ''}
     ${t.esito ? '' : forse.map((p) => `<button class="largo" style="margin-top:8px" data-a="usaPosto" data-id="${t.id}" data-p="${p.id}">È per ${esc(p.nome || 'tutti')}: vai a ${esc(p.dove)}</button>`).join('')}
     ${mostraArchivio(t)}${stessoPosto(t)}${mostraNota(t)}${t.esito ? '' : mostraOrari(t)}
-    <details class="note" ${t.nota ? 'open' : ''}><summary>Note</summary><label for="nota">Nota su questa busta (facoltativa)</label><input id="nota" autocomplete="off" value="${esc(t.nota)}">
-      ${t.via ? `<button class="largo" style="margin-top:8px" data-a="notaPosto" data-id="${t.id}">${notaDi(t) ? 'Cambia la nota' : 'Aggiungi una nota'} sull'indirizzo</button>` : ''}</details>
+    <details class="note" ${t.nota ? 'open' : ''}><summary>Note e nome del palazzo</summary><label for="nota">Nota su questa busta (facoltativa)</label><input id="nota" autocomplete="off" value="${esc(t.nota)}">
+      ${t.via ? `<button class="largo" style="margin-top:8px" data-a="notaPosto" data-id="${t.id}">Palazzo, altro nome o nota sull'indirizzo</button>` : ''}</details>
     <h2 class="esito">Consegnata</h2>${esiti(t, true)}
     <h2 class="esito">Non consegnata</h2><div class="esiti">${esiti(t, false)}</div>
     ${t.esito || !t.via ? '' : `<button class="largo" style="margin-top:16px" data-a="altrove" data-id="${t.id}">Trovato in un posto diverso</button>`}
@@ -928,7 +946,7 @@ const AZIONI = {
     avvisa([fatti.length && `Scaricati: ${fatti.join(', ')}.`, no.length && `Non trovati: ${no.join(', ')}. Scrivili per intero, con maiuscole e accenti.`, errori.length && `Da riprovare tra un minuto: ${errori.join(', ')}.`].filter(Boolean).join(' '));
   },
   esporta() {
-    const dati = JSON.stringify({ versione: 1, posti, note, tappe: [...tappe.values()].map(({ foto, ...t }) => (t.stato === 'lettura' ? { ...t, stato: 'controllare' } : t)) });
+    const dati = JSON.stringify({ versione: 1, posti, note, nomi, tappe: [...tappe.values()].map(({ foto, ...t }) => (t.stato === 'lettura' ? { ...t, stato: 'controllare' } : t)) });
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([dati], { type: 'application/json' })), download: `raccomandate-${oggi()}.json` });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
@@ -940,6 +958,7 @@ const AZIONI = {
   },
 };
 function elenco() {
+  conNomi(zone, nomi);
   const opzioni = (l) => [...new Set(l)].sort().map((v) => `<option value="${esc(v)}">`).join('');
   $('#comuni').innerHTML = opzioni(Object.keys(zone));
 }
@@ -973,7 +992,8 @@ document.addEventListener('change', async (e) => {
       const nuovi = (d.posti || []).filter((p) => /^[\w-]+$/.test(p.id));
       posti = [...posti.filter((p) => !nuovi.some((n) => n.id === p.id)), ...nuovi];
       await salvaPosti();
-      for (const n of (d.note || [])) if (typeof n?.testo === 'string' && typeof n.via === 'string') await salvaNota({ via: n.via, civico: String(n.civico ?? ''), comune: String(n.comune ?? '') }, n.testo.trim());
+      for (const n of (d.note || [])) if (typeof n?.testo === 'string' && typeof n.via === 'string') await salvaNota({ via: n.via, civico: String(n.civico ?? ''), comune: String(n.comune ?? '') }, n.testo.trim(), typeof n.palazzo === 'string' ? n.palazzo.trim() : undefined);
+      for (const n of (d.nomi || [])) if ([n?.via, n?.comune, n?.nome].every((x) => typeof x === 'string' && x.trim())) await salvaNome(n, n.nome.trim());
       mostra(); avvisa(`Ripristinati ${nuovi.length} posti e ${buone.length} raccomandate.`);
     } catch { avvisa('Questo file non è una copia valida.'); }
   }

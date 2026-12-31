@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dallArchivio, unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
+import { altriNomi, conNomi, dallArchivio, unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
 
 const VIE = ['Via Roma', 'Piazza Roma', 'Via Giuseppe Garibaldi', 'Viale della Libertà', 'Via XX Settembre', 'Via 4 Novembre', 'Via Giuseppe Mazzini'];
 const Z = (vie, frazioni = []) => ({ vie: Object.fromEntries(vie.map((v) => [v, { c: [1, 1], n: {} }])), frazioni });
@@ -277,4 +277,19 @@ test('stessa persona senza civico: i dati arrivano dall\'archivio', () => {
   for (const x of [b('a', 'Rossi Maria', '12'), b('a', 'Rossi', '12'), b('a', 'Rossi Mario', '12', { comune: 'Capaccio' }), b('a', 'Rossi Mario', '12', { via: 'Via Verdi' }), b('a', 'Rossi Mario', '12', { esito: 'errato' }), b('io', 'Rossi Mario', '12')]) assert.deepEqual(dallArchivio(io, [x]), {});
   assert.deepEqual(dallArchivio({ ...io, civico: '3' }, [b('a', 'Rossi Mario', '12')]), {}); // il civico scritto non si tocca
   assert.deepEqual(dallArchivio({ ...io, nome: '' }, [b('a', '', '12')]), {});
+});
+test('altri nomi della strada: dalla mappa e aggiunti a mano', () => {
+  const z = { Vinci: { vie: { 'Corso Roma': { c: [1, 1], n: {} }, 'Via Vecchia Roma': { ora: 'Corso Roma' }, 'Corso Nuovo Roma': { ora: 'Corso Roma' }, 'Via Verdi': { c: [2, 2], n: {} }, 'Via Bianchi': { c: [3, 3], n: {} } }, frazioni: [] } };
+  const n = [{ via: 'Via Verdi', comune: 'Vinci', nome: 'Via dei Mulini' }, { via: 'Via Bianchi', comune: 'Vinci', nome: 'Via Verdi' }];
+  assert.deepEqual(altriNomi({ via: 'corso roma', comune: 'VINCI' }, z), ['Via Vecchia Roma']);
+  assert.deepEqual(altriNomi({ via: 'Via Vecchia Roma', comune: 'Vinci' }, z), ['Corso Roma', 'Corso Nuovo Roma']);
+  assert.deepEqual(altriNomi({ via: 'Via Verdi', comune: 'Vinci' }, z, n.slice(0, 1)), ['Via dei Mulini']);
+  assert.deepEqual(altriNomi({ via: 'Via Verdi', comune: 'Altrove' }, z, n), []);
+  assert.deepEqual(altriNomi({ via: '', comune: 'Vinci' }, z, n), []);
+  conNomi(z, n); conNomi(z, n);
+  assert.equal(trovaIndirizzo('VIA DEI MULINI 4\n50059 VINCI', z).via, 'Via Verdi');
+  assert.equal(z.Vinci.vie['Via Verdi'].ora, undefined); // nome già di una via vera: non la copre
+  conNomi(z, []);
+  assert.equal(z.Vinci.vie['Via dei Mulini'], undefined);
+  assert.equal(Object.keys(z.Vinci.vie).length, 5);
 });
