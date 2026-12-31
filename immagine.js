@@ -19,6 +19,48 @@ function medie(g, l, a, r) {
   }
   return m;
 }
+// Il più chiaro (o il più scuro) in un quadrato, prima per righe e poi per colonne.
+function estremo(g, l, a, r, chiaro) {
+  const passa = (da, n, m, pn, pm) => {
+    const o = new Float32Array(da.length), q = new Int32Array(n);
+    for (let j = 0; j < m; j++) {
+      let h = 0, c = 0; const b = j * pm;
+      for (let i = 0; i < n + r; i++) {
+        if (i < n) { const v = da[b + i * pn]; while (c > h && (chiaro ? da[b + q[c - 1] * pn] <= v : da[b + q[c - 1] * pn] >= v)) c--; q[c++] = i; }
+        const k = i - r; if (k >= 0) { while (q[h] < k - r) h++; o[b + k * pn] = da[b + q[h] * pn]; }
+      }
+    }
+    return o;
+  };
+  return passa(passa(g, l, a, 1, l), a, l, l, 1);
+}
+// Contrasto su misura per ogni foto: il bianco è la carta, il nero è l'inchiostro più scuro, anche se è grigio chiaro.
+// Dà quanto è chiaro ogni punto (1 = carta) e i suoi limiti di nero e bianco. La grana si misura zona per zona: al buio la carta non deve diventare puntini.
+// Luce e grana cambiano piano: si calcolano su una copia tre volte più piccola, o sul telefono ci vuole troppo.
+function contrasto(v, l, a) {
+  const L = Math.ceil(l / 3), A = Math.ceil(a / 3), z = Math.round(L / 20), r = Math.max(1, Math.round(L / 70)), qui = (x, y) => (y / 3 | 0) * L + (x / 3 | 0);
+  const zone = () => new Float32Array(L * A), R = new Float32Array(v.length), piccola = zone(), quanti = zone();
+  for (let y = 0, i = 0; y < a; y++) for (let x = 0; x < l; x++, i++) { const q = qui(x, y); piccola[q] += v[i]; quanti[q]++; }
+  for (let q = 0; q < piccola.length; q++) piccola[q] /= quanti[q];
+  // Cancella le lettere e tiene i bordi delle ombre: resta solo la luce che c'è sulla carta.
+  const luce = medie(estremo(estremo(piccola, L, A, r, true), L, A, r, false), L, A, 1);
+  const scala = new Uint32Array(512), conta = (parte) => { let n = 0, k = 0; while (k < 511 && (n += scala[k]) < R.length * parte) k++; return (k + 0.5) / 256; };
+  for (let y = 0, i = 0; y < a; y++) for (let x = 0; x < l; x++, i++) { R[i] = v[i] / Math.max(8, luce[qui(x, y)]); scala[Math.min(511, R[i] * 256 | 0)]++; }
+  const meta = conta(0.5), chiari = zone(), somma = zone(), sopra = zone(); scala.fill(0); // metà dei punti sta sotto questo valore: è la carta
+  for (let y = 0, i = 0; y < a; y++) for (let x = 0; x < l; x++, i++) if ((R[i] /= meta) > 0.8) { const q = qui(x, y); chiari[q]++; somma[q] += R[i]; }
+  const quanta = medie(chiari, L, A, z), carta = medie(somma, L, A, z);
+  for (let q = 0; q < carta.length; q++) carta[q] = quanta[q] > 0.45 ? carta[q] / quanta[q] : 1;
+  for (let y = 0, i = 0; y < a; y++) for (let x = 0; x < l; x++, i++) { const q = qui(x, y); R[i] /= carta[q]; if (R[i] > 1) sopra[q] += 2 * (R[i] - 1) ** 2 / quanti[q]; } // sopra il bianco c'è solo grana, mai inchiostro
+  const grana = medie(sopra, L, A, z).map(Math.sqrt), sporca = grana.some((g) => g > 0.02), uno = sporca && medie(R, l, a, 1), due = sporca && medie(uno, l, a, 1);
+  for (let y = 0, i = 0; y < a; y++) for (let x = 0; x < l; x++, i++) {
+    if (sporca) { const g = grana[qui(x, y)]; if (g > 0.04) R[i] = due[i]; else if (g > 0.02) R[i] = uno[i]; }
+    scala[Math.min(511, R[i] * 256 | 0)]++;
+  }
+  const nero = Math.min(0.85, Math.max(0.3, conta(0.01))); // l'1% più scuro è inchiostro
+  // Il bianco sta sempre un po' sotto la carta, di più dove resta grana dopo averla levigata.
+  const bianco = grana.map((g) => Math.max(nero + 0.05, 1 - Math.max((1 - nero) / 4, 2 * g * (g > 0.04 ? 0.35 : g > 0.02 ? 0.5 : 1))));
+  return { R, nero, bianco: (i) => bianco[qui(i % l, i / l)] };
+}
 // L'angolo giusto è quello in cui le righe di testo si separano meglio.
 export function inclinazione(c) { // gradi
   const k = Math.min(1, 700 / c.width), p = tela(c.width * k, c.height * k);
@@ -42,6 +84,14 @@ function centro(s) {
   if (s.height < s.width) return s;
   const c = tela(s.width, s.height * 0.4); c.getContext('2d').drawImage(s, 0, -s.height * 0.38); return c;
 }
+// Quanto sono netti i bordi al centro della foto: una foto mossa ne ha pochi.
+export function nitidezza(img) {
+  const l = Math.min(900, img.width), a = Math.min(500, img.height), c = tela(l, a);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(img, (l - img.width) / 2, (a - img.height) / 2);
+  const g = grigi(c); let n = 0;
+  for (let i = l; i < g.length; i++) n += (g[i] - g[i - 1]) ** 2 + (g[i] - g[i - l]) ** 2;
+  return n;
+}
 // Codici a barre, cornici e firme fanno perdere il filo alla lettura: via le macchie molto più alte del testo e le righe lunghe.
 function togliBarre(x, l, a) {
   const visto = new Uint8Array(l * a), pila = new Int32Array(l * a), macchie = [];
@@ -62,16 +112,16 @@ function togliBarre(x, l, a) {
 }
 // modo "grigio": conserva le sfumature. modo "netto": bianco e nero, aiuta con stampa sbiadita e fondi colorati.
 // riquadro [x, y, larghezza, altezza], in frazioni della foto già raddrizzata: legge solo quella parte, ingrandita.
-export function prepara(sorgente, { modo = 'grigio', larghezza = 1900, bianco = 0.87, gradi = inclinazione(centro(sorgente)), riquadro = [0, 0, 1, 1] } = {}) {
+export function prepara(sorgente, { modo = 'grigio', larghezza = 1900, gradi = inclinazione(centro(sorgente)), riquadro = [0, 0, 1, 1] } = {}) {
   const [rx, ry, rl, ra] = riquadro, k = Math.min(1.6, larghezza / (sorgente.width * rl)), L = sorgente.width * k, A = sorgente.height * k;
   const c = tela(L * rl, A * ra), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#bbb'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
   g.translate(L / 2 - L * rx, A / 2 - A * ry); g.rotate(-gradi * Math.PI / 180); g.drawImage(sorgente, -L / 2, -A / 2, L, A); g.resetTransform();
   c.gradi = gradi;
-  const l = c.width, a = c.height, v = grigi(c), fondo = medie(v, l, a, Math.round(l / 45)), im = g.createImageData(l, a), x = new Uint8ClampedArray(v.length);
+  const l = c.width, a = c.height, v = grigi(c), { R, nero, bianco } = contrasto(v, l, a), im = g.createImageData(l, a), x = new Uint8ClampedArray(v.length);
   for (let i = 0; i < v.length; i++) {
-    const r = v[i] / Math.max(20, fondo[i]);
-    x[i] = modo === 'netto' ? (r < 0.86 ? 0 : 255) : (r - 0.4) * 255 / (bianco - 0.4);
+    const q = (R[i] - nero) / (bianco(i) - nero);
+    x[i] = modo === 'netto' ? (q < 0.6 ? 0 : 255) : Math.max(0, q) ** 2.2 * 255; // mezzi toni verso il nero: tratti sottili più pieni
   }
   togliBarre(x, l, a);
   for (let i = 0; i < x.length; i++) {

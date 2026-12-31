@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as L from './logica.js';
 import { altriNomi, conNomi, dallArchivio, unisciLetture, compatta, civici, comuneIn, frazioniDa, trovaIndirizzo, costruisciZona, posizione, ordina, lunghezza, avvisi, chiave, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce, sposta, inserisci, gruppi, linkMaps, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, orari } from './logica.js';
 
 const VIE = ['Via Roma', 'Piazza Roma', 'Via Giuseppe Garibaldi', 'Viale della Libertà', 'Via XX Settembre', 'Via 4 Novembre', 'Via Giuseppe Mazzini'];
@@ -292,4 +293,24 @@ test('altri nomi della strada: dalla mappa e aggiunti a mano', () => {
   conNomi(z, []);
   assert.equal(z.Vinci.vie['Via dei Mulini'], undefined);
   assert.equal(Object.keys(z.Vinci.vie).length, 5);
+});
+
+test('copia di sicurezza: non cancella esiti più recenti e regge un file rovinato', () => {
+  const base = { id: 'a', via: 'Via Roma', civico: '1', stato: 'pronta', creato: 1 };
+  assert.equal(L.bustaDaCopia(base, { ...base, esito: 'consegnata', quando: 5 }), null);
+  assert.equal(L.bustaDaCopia({ ...base, esito: 'assente', quando: 3 }, { ...base, precedenti: [{ esito: 'assente', quando: 5 }] }), null);
+  assert.equal(L.bustaDaCopia(base, { ...base, stato: 'lettura' }), null, 'in lettura ha ancora la foto');
+  assert.equal(L.bustaDaCopia({ ...base, esito: 'consegnata', quando: 9 }, base).esito, 'consegnata');
+  for (const x of [null, {}, 7, { ...base, id: 3 }, { ...base, esito: 'boh', quando: 1 }, { ...base, esito: 'toString', quando: 1 }, { ...base, esito: 'assente' }]) assert.equal(L.bustaDaCopia(x), null);
+  const t = L.bustaDaCopia({ id: 'b', stato: 'pronta', lat: 'x', gps: { lat: 1 }, codici: 'no', precedenti: [{ esito: 'boh' }] });
+  assert.deepEqual([t.via, t.stato, t.lat, t.gps, t.codici, t.precedenti], ['', 'controllare', null, undefined, [], []]);
+  assert.equal(L.luogo(t), 'b');
+  assert.equal(L.postoDaCopia({ id: 'p' }).dove, '');
+  assert.equal(L.postoDaCopia({}), null);
+});
+test('un anno di lavoro in archivio: elenco ancora veloce', () => {
+  const b = (i) => ({ id: String(i), nome: 'Rossi Mario', via: `Via Prova ${i % 300}`, civico: String(i % 60), comune: 'Agropoli' });
+  const st = Array.from({ length: 25000 }, (_, i) => ({ ...b(i), esito: 'sconosciuto', quando: i })), t = performance.now();
+  for (let i = 0; i < 100; i++) assert.ok(L.avvisi({ ...b(i), id: 'x' }, st).length > 0);
+  assert.ok(performance.now() - t < 1500);
 });

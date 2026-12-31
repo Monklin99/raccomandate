@@ -21,6 +21,7 @@ Il pulsante in alto a destra apre le impostazioni: vie del comune, conteggi e ri
 
 **Avvio sul computer:** da questa cartella `py -m http.server 8123 --bind 127.0.0.1`, poi http://localhost:8123
 **Test:** `node --test`
+**Aggiornamenti:** l'app si apre subito dalla copia sul telefono e scarica la versione nuova dopo ogni apertura: si vede alla seconda. Sul computer, per vedere una modifica subito: Ctrl+Maiusc+R.
 **Online:** https://monklin99.github.io/raccomandate/ (GitHub Pages, ramo `main`). Sul telefono si apre con Chrome e si installa da lì.
 
 - Dalla foto legge codice, nome e cognome, via e civico. Stesso codice = una sola raccomandata: i dati si uniscono; se gli indirizzi sono diversi chiede. Nome e indirizzo restano salvati finché non si cancellano.

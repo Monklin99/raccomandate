@@ -17,16 +17,17 @@ export async function leggiBusta(img, riconosci, zone) {
     const l = Math.max(0, x0) / tela.width, t = Math.max(0, y0) / tela.height;
     riquadro = [l, t, Math.min(1, x1 / tela.width) - l, Math.min(1, y1 / tela.height) - t];
   }
-  const vicino = prepara(img, { gradi: tela.gradi, riquadro, larghezza: 1500 }), storto = inclinazione(vicino);
-  const grande = prepara(img, { gradi: tela.gradi + storto, riquadro, larghezza: 1500 }), due = await riconosci(grande), b = trovaIndirizzo(due.testo, zone);
+  const vicino = prepara(img, { gradi: tela.gradi, riquadro, larghezza: 1150 }), storto = inclinazione(vicino);
+  const grande = prepara(img, { gradi: tela.gradi + storto, riquadro, larghezza: 1150 }), due = await riconosci(grande), b = trovaIndirizzo(due.testo, zone);
   const codici = [a.codice, b.codice];
   let esito = unisciLetture(b, a), testo = `${uno.testo}\n${due.testo}`;
   if (!esito.sicuro || !esito.nome) {
-    const tre = await riconosci(prepara(img, { gradi: tela.gradi + storto, riquadro, larghezza: 1500, modo: 'netto' }));
+    const tre = await riconosci(prepara(img, { gradi: tela.gradi + storto, riquadro, larghezza: 1150, modo: 'netto' }));
     const c = trovaIndirizzo(tre.testo, zone); codici.push(c.codice);
     esito = unisciLetture(esito, c); testo += `\n${tre.testo}`;
   }
-  const dubbi = esito.sicuro ? [] : ['indirizzo'];
+  const discorde = a.civico && b.civico && a.via === b.via && a.civico !== b.civico; // "5" e "55": meglio chiedere
+  const dubbi = esito.sicuro && !discorde ? [] : ['indirizzo'];
   if (!await nomeConfermato(esito.nome, grande, due.righe, riconosci)) dubbi.push('nome');
   if (new Set(codici.filter((c) => /^\d{5}$/.test(c))).size > 1) dubbi.push('codice');
   return { ...esito, testo, dubbi };

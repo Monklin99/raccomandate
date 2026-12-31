@@ -1,7 +1,15 @@
-// Fa funzionare l'app senza rete: file dell'app dalla rete se c'è, altrimenti dalla copia; libreria di lettura sempre dalla copia.
+// Fa funzionare l'app senza rete e con poco campo: i file dell'app rispondono sempre dalla copia, che si aggiorna dopo ogni apertura.
+// Una versione nuova si vede quindi alla seconda apertura.
 const COPIA = 'raccomandate-1';
 const FILE = ['./', 'index.html', 'app.js', 'logica.js', 'immagine.js', 'lettura.js', 'mappa.js', 'manifest.webmanifest', 'icona.svg', 'icona-192.png', 'icona-512.png', 'icona-piena-512.png'];
-self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(COPIA).then((c) => c.addAll(FILE.map((f) => new Request(f, { cache: 'reload' }))))); });
+// Tutti i file o nessuno: con la rete che va e viene non si mescolano due versioni.
+const aggiorna = async () => {
+  const r = await Promise.all(FILE.map((f) => fetch(new Request(f, { cache: 'no-cache' }))));
+  if (!r.every((x) => x.ok)) throw new Error('aggiornamento incompleto');
+  const c = await caches.open(COPIA);
+  await Promise.all(r.map((x, i) => c.put(FILE[i], x)));
+};
+self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(aggiorna()); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   .then((k) => Promise.all(k.filter((x) => x.startsWith('raccomandate-') && x !== COPIA).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 const scarica = async (req) => {
@@ -14,5 +22,9 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
   if (u.hostname === 'cdn.jsdelivr.net') e.respondWith(caches.match(e.request).then((r) => r || scarica(e.request)));
-  else if (u.origin === location.origin && !u.pathname.includes('/dati/')) e.respondWith(scarica(e.request).catch(() => caches.match(u.origin + u.pathname)));
+  else if (u.origin === location.origin && !u.pathname.includes('/dati/')) {
+    e.respondWith(caches.match(u.origin + u.pathname).then((r) => r || scarica(e.request)));
+    // Dopo 3 secondi: la pagina ha già preso tutti i suoi file dalla copia.
+    if (e.request.mode === 'navigate') e.waitUntil(new Promise((ok) => setTimeout(ok, 3000)).then(aggiorna).catch(() => {}));
+  }
 });

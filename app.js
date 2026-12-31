@@ -1,6 +1,7 @@
 import { leggiBusta, conTesseract } from './lettura.js';
+import { nitidezza } from './immagine.js';
 import { disegna } from './mappa.js';
-import { altriNomi, conNomi, sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
+import { altriNomi, conNomi, sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, bustaDaCopia, postoDaCopia, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -8,15 +9,21 @@ const oggi = () => new Date().toLocaleDateString('sv');
 const dataOra = (t) => new Date(t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // --- Archivio sul telefono (IndexedDB) ---
-const db = await new Promise((ok, no) => {
+let db;
+const apriDb = () => new Promise((ok, no) => {
   const r = indexedDB.open('raccomandate', 1);
   r.onupgradeneeded = () => { r.result.createObjectStore('tappe', { keyPath: 'id' }); r.result.createObjectStore('altro'); };
-  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  r.onsuccess = () => { db = r.result; ok(); }; r.onerror = () => no(r.error);
 });
-const usa = (dove, modo, fai) => new Promise((ok, no) => {
-  const t = db.transaction(dove, modo), r = fai(t.objectStore(dove));
-  t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error);
-});
+await apriDb();
+async function usa(dove, modo, fai) {
+  let t;
+  try { t = db.transaction(dove, modo); } catch { await apriDb(); t = db.transaction(dove, modo); } // Android può chiudere l'archivio mentre l'app è in sottofondo
+  return new Promise((ok, no) => {
+    const r = fai(t.objectStore(dove));
+    t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error);
+  });
+}
 const tappe = new Map((await usa('tappe', 'readonly', (s) => s.getAll())).map((t) => [t.id, t]));
 let zone = await usa('altro', 'readonly', (s) => s.get('zone'));
 if (!zone) { // versione precedente: un comune solo
@@ -55,7 +62,8 @@ const salvaPercorso = () => usa('altro', 'readwrite', (s) => s.put(percorso, 'pe
 const FERMATE = 10; // in un link di Google Maps: 9 intermedie più l'arrivo
 let scegliPunto = false;
 const salva = async (t) => { tappe.set(t.id, t); await usa('tappe', 'readwrite', (s) => s.put(t)); };
-const togli = async (id) => { tappe.delete(id); await usa('tappe', 'readwrite', (s) => s.delete(id)); };
+const togliTutte = async (ids) => { await usa('tappe', 'readwrite', (s) => { ids.forEach((id) => s.delete(id)); }); ids.forEach((id) => tappe.delete(id)); };
+const togli = (id) => togliTutte([id]);
 navigator.storage?.persist?.();
 
 const storico = () => [...tappe.values()].filter((t) => t.esito).sort((a, b) => a.quando - b.quando);
@@ -137,14 +145,27 @@ const dove = () => new Promise((ok) => {
 });
 
 // --- Fotocamera e lettura ---
-let flusso;
+let flusso, siApre = false;
 function spegni() { flusso?.getTracks().forEach((t) => t.stop()); flusso = null; }
 async function accendi() {
+  if (flusso || siApre) return; // doppio tocco: la prima fotocamera resterebbe accesa
+  siApre = true;
   try {
     flusso = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 2560 }, height: { ideal: 1920 } } });
     if (vista !== 'percorsi') return spegni();
     mostra();
-  } catch { avvisa('Fotocamera non disponibile: controlla il permesso, oppure usa "Foto dal telefono".'); }
+  } catch { avvisa('Fotocamera non disponibile: controlla il permesso, oppure usa "Foto dal telefono".'); } finally { siApre = false; }
+}
+// La mano trema: fra quattro fotogrammi (un quarto di secondo) tiene il più fermo.
+async function fotogramma(v) {
+  let meglio, massimo = -1;
+  for (let i = 0; i < 4; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, 80));
+    if (meglio && !flusso) break; // fotocamera chiusa nel frattempo: basta quello che c'è
+    const f = await createImageBitmap(v), n = nitidezza(f);
+    if (n > massimo) { meglio?.close(); meglio = f; massimo = n; } else f.close();
+  }
+  return meglio;
 }
 // Ritaglia il riquadro bianco. Ombre e inclinazione le toglie prepara(), al momento della lettura.
 function ritaglia(img, w, h, mirino) {
@@ -266,7 +287,7 @@ const ICONE = {
   penna: '<path d="m4 20 1-5L16 4l4 4L9 19zM14 6l4 4"/>', domani: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M9 15h6M13 13l2 2-2 2"/>',
 };
 const icona = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONE[k]}</svg>`;
-const fatteOggi = () => storico().filter((t) => new Date(t.quando).toLocaleDateString('sv') === oggi());
+const fatteOggi = (mezzanotte = new Date().setHours(0, 0, 0, 0)) => storico().filter((t) => t.quando >= mezzanotte);
 function avanzamento() {
   const n = aperte().filter((t) => inBorsa(t, 'oggi')).length, f = fatteOggi().length;
   return `<div class="carta"><div class="fatto"><strong>${n}</strong><span><b>da consegnare oggi</b><small>${n + f ? (n ? `${f} ${f === 1 ? 'fatta' : 'fatte'} su ${n + f}` : `Finito: ${f} ${f === 1 ? 'fatta' : 'fatte'}`) : 'Fotografa le buste per iniziare'}</small></span></div>
@@ -574,12 +595,12 @@ function riga(t, n, st, breve) { // breve: l'indirizzo è già scritto sopra
 const precedenti = (t) => (t.precedenti || []).map((p) => `<span class="avviso">Già "${ESITI[p.esito].nome}" il ${dataOra(p.quando)}</span>`).join('');
 function conti() {
   const st = storico(), blocco = (nome, l) => { const ok = l.filter((t) => ESITI[t.esito].positivo).length; return `<b>${nome}:</b> ${l.length} lavorate, <span class="pos">${ok} consegnate</span>, <span class="neg">${l.length - ok} no</span>`; };
-  const g = (t) => new Date(t.quando).toLocaleDateString('sv');
-  return blocco('Oggi', st.filter((t) => g(t) === oggi())) + '<br>' + blocco('Questo mese', st.filter((t) => g(t).slice(0, 7) === oggi().slice(0, 7)));
+  const mese = new Date(new Date().setHours(0, 0, 0, 0)).setDate(1);
+  return blocco('Oggi', fatteOggi()) + '<br>' + blocco('Questo mese', st.filter((t) => t.quando >= mese));
 }
 function trovate() {
   const q = $('#cerca').value.toLowerCase().trim();
-  const l = storico().reverse().filter((t) => `${t.codice || ''} ${t.nome || ''} ${conDoppio(t)} ${t.comune || ''} ${t.nota} ${ESITI[t.esito].nome}`.toLowerCase().includes(q));
+  const l = storico().reverse().filter((t) => !q || `${t.codice || ''} ${t.nome || ''} ${conDoppio(t)} ${t.comune || ''} ${t.nota} ${ESITI[t.esito].nome}`.toLowerCase().includes(q));
   $('#trovate').innerHTML = l.slice(0, 50).map((t) => riga(t)).join('') || '<p class="tenue">Nessun risultato.</p>';
 }
 const bollo = (n, testo) => `${n}<span class="sr"> ${testo}</span>`;
@@ -784,7 +805,8 @@ const AZIONI = {
     const v = $('video');
     if (!v.videoWidth) return avvisa('Un attimo, la fotocamera si sta aprendo.');
     navigator.vibrate?.(40);
-    await aggiungi(await ritaglia(v, v.videoWidth, v.videoHeight, true));
+    const f = await fotogramma(v);
+    try { await aggiungi(await ritaglia(f, f.width, f.height, true)); } finally { f.close(); }
   },
   nuova: () => { fila = []; modulo({ nome: '', via: '', civico: '', nota: '', per: borsa === 'domani' ? domani() : oggi() }); },
   // Dalla Home
@@ -809,7 +831,7 @@ const AZIONI = {
   async togliBorsa() {
     const l = [...scelte];
     if (!confirm(`Togliere ${l.length === 1 ? '1 busta' : `${l.length} buste`}? Da questa app ${l.length === 1 ? 'viene cancellata' : 'vengono cancellate'}.`)) return;
-    for (const id of l) await togli(id);
+    await togliTutte(l);
     scelte = null; conteggi();
     avvisa(l.length === 1 ? 'Busta tolta.' : `${l.length} buste tolte.`);
   },
@@ -953,7 +975,7 @@ const AZIONI = {
   async cancella(d) {
     const [nome, quali] = DA_CANCELLARE[d.q], l = quali();
     if (!l.length || !confirm(`${nome}: cancellare per sempre ${l.length} raccomandate? Non si possono recuperare, a meno che tu abbia salvato una copia.`)) return;
-    for (const t of l) await togli(t.id);
+    await togliTutte(l.map((t) => t.id));
     mostra(); avvisa(`Cancellate ${l.length} raccomandate.`);
   },
 };
@@ -981,20 +1003,25 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'cerca') trovate(); if (e.target.id === 'cercaposto') elencoPosti(); });
 document.addEventListener('change', async (e) => {
   if (e.target.id === 'file') {
-    for (const f of e.target.files) { const b = await createImageBitmap(f); await aggiungi(await ritaglia(b, b.width, b.height)); }
+    const rotte = [];
+    for (const f of [...e.target.files]) {
+      try { const b = await createImageBitmap(f), foto = await ritaglia(b, b.width, b.height); b.close(); await aggiungi(foto); } catch (x) { console.error(x); rotte.push(f.name); }
+    }
     e.target.value = '';
+    if (rotte.length) avvisa(`${rotte.length === 1 ? '1 foto non aggiunta' : `${rotte.length} foto non aggiunte`}: ${rotte.slice(0, 3).join(', ')}. Rifai la foto dall'app.`);
   }
   if (e.target.id === 'copia') {
     try {
       const d = JSON.parse(await e.target.files[0].text());
-      const buone = d.tappe.filter((t) => /^[\w-]+$/.test(t.id) && (!t.esito || ESITI[t.esito]));
-      for (const t of buone) await salva(t);
-      const nuovi = (d.posti || []).filter((p) => /^[\w-]+$/.test(p.id));
+      const buone = d.tappe.map((t) => bustaDaCopia(t, tappe.get(t?.id))).filter(Boolean), lasciate = d.tappe.length - buone.length;
+      await usa('tappe', 'readwrite', (s) => { buone.forEach((t) => s.put(t)); });
+      buone.forEach((t) => tappe.set(t.id, t));
+      const nuovi = (d.posti || []).map(postoDaCopia).filter(Boolean);
       posti = [...posti.filter((p) => !nuovi.some((n) => n.id === p.id)), ...nuovi];
       await salvaPosti();
       for (const n of (d.note || [])) if (typeof n?.testo === 'string' && typeof n.via === 'string') await salvaNota({ via: n.via, civico: String(n.civico ?? ''), comune: String(n.comune ?? '') }, n.testo.trim(), typeof n.palazzo === 'string' ? n.palazzo.trim() : undefined);
       for (const n of (d.nomi || [])) if ([n?.via, n?.comune, n?.nome].every((x) => typeof x === 'string' && x.trim())) await salvaNome(n, n.nome.trim());
-      mostra(); avvisa(`Ripristinati ${nuovi.length} posti e ${buone.length} raccomandate.`);
+      mostra(); avvisa(`Ripristinati ${nuovi.length} posti e ${buone.length} raccomandate.${lasciate ? ` ${lasciate} lasciate com'erano: sul telefono sono più recenti, o nel file sono rovinate.` : ''}`);
     } catch { avvisa('Questo file non è una copia valida.'); }
   }
 });

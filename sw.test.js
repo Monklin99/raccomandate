@@ -3,23 +3,39 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-test('senza rete risponde il file attuale, non una copia di prova più vecchia', async () => {
-  const copia = new Map(), ascolta = {};
-  let rete = true;
-  const cache = { put: async (q, r) => copia.set(q.url, r), addAll: async () => {} };
-  const url = (q) => q.url ?? q;
-  const caches = {
-    open: async () => cache,
-    match: async (q, o) => o?.ignoreSearch
-      ? [...copia].find(([k]) => k.split('?')[0] === url(q).split('?')[0])?.[1] : copia.get(url(q)),
+function telefono() {
+  const copia = new Map(), ascolta = {}, s = { rete: 'si', versione: 1 };
+  const url = (q) => new URL(q.url ?? q, 'http://a/').href;
+  class Request { constructor(u) { this.url = url(u); } }
+  const cache = { put: async (q, r) => { copia.set(url(q), r); } };
+  const caches = { open: async () => cache, match: async (q) => copia.get(url(q)), keys: async () => [] };
+  const fetch = async (q) => {
+    if (s.rete === 'no' || (s.rete === 'a metà' && url(q).endsWith('logica.js'))) throw new Error('senza rete');
+    if (s.rete === 'ferma') return new Promise(() => {}); // poco campo: non risponde e non fallisce
+    return { ok: true, testo: `v${s.versione}`, clone() { return this; } };
   };
-  const fetch = async (q) => { if (!rete) throw new Error('senza rete'); return { ok: true, testo: q.testo, clone() { return this; } }; };
   vm.runInNewContext(fs.readFileSync(new URL('./sw.js', import.meta.url), 'utf8'),
-    { self: { addEventListener: (n, f) => { ascolta[n] = f; } }, caches, fetch, URL, Request, location: { origin: 'http://a' } });
-  const chiedi = async (u, testo) => { let r; ascolta.fetch({ request: { url: u, method: 'GET', testo }, respondWith: (p) => { r = p; } }); return (await r)?.testo; };
-  await chiedi('http://a/logica.js?v=1', 'vecchia');
-  await chiedi('http://a/logica.js', 'nuova');
-  rete = false;
-  assert.equal(await chiedi('http://a/logica.js'), 'nuova');
-  assert.equal(await chiedi('http://a/logica.js?p=2'), 'nuova');
+    { self: { addEventListener: (n, f) => { ascolta[n] = f; }, skipWaiting() {} }, caches, fetch, URL, Request, setTimeout: (f) => f(), location: { origin: 'http://a' } });
+  s.installa = async () => { let p; ascolta.install({ waitUntil: (x) => { p = x; } }); await p; };
+  s.chiedi = async (u, mode) => { let r, dopo; ascolta.fetch({ request: { url: url(u), method: 'GET', mode }, respondWith: (p) => { r = p; }, waitUntil: (p) => { dopo = p; } }); const x = (await r)?.testo; if (s.rete !== 'ferma') await dopo; return x; };
+  return s;
+}
+const FILE = ['./', 'app.js', 'logica.js'];
+const versioni = async (t) => Promise.all(FILE.map((f) => t.chiedi(f)));
+
+test('senza rete o con poco campo l\'app si apre dalla copia', async () => {
+  const t = telefono(); await t.installa();
+  for (t.rete of ['no', 'ferma']) { assert.equal(await t.chiedi('./', 'navigate'), 'v1'); assert.deepEqual(await versioni(t), ['v1', 'v1', 'v1']); }
+});
+test('una versione nuova arriva alla seconda apertura, tutta insieme', async () => {
+  const t = telefono(); await t.installa(); t.versione = 2;
+  t.rete = 'a metà'; await t.chiedi('./', 'navigate');
+  assert.deepEqual(await versioni(t), ['v1', 'v1', 'v1'], 'aggiornamento a metà: resta la vecchia');
+  t.rete = 'si'; assert.equal(await t.chiedi('./', 'navigate'), 'v1');
+  assert.deepEqual(await versioni(t), ['v2', 'v2', 'v2']);
+});
+test('un indirizzo di prova con "?" non sporca la copia', async () => {
+  const t = telefono(); await t.installa();
+  await t.chiedi('logica.js?v=1'); t.rete = 'no';
+  assert.equal(await t.chiedi('logica.js?p=2'), 'v1');
 });

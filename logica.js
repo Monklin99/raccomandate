@@ -23,12 +23,19 @@ const TIPI = {
 const VUOTE = new Set(['DI', 'DEL', 'DELLA', 'DEI', 'DEGLI', 'DELLE', 'DELLO', 'DE', 'DA', 'IL', 'LA', 'E', 'A', 'AL']);
 
 export function parole(testo) {
-  return testo.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return String(testo ?? '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/\b(V|P|C|L)\.\s?(LE|ZA|ZZA|SO|GO|LO|DA)\b\.?/g, '$1$2')
     .replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
 }
 
-export const chiave = (via, civico) => parole(via).map((p) => TIPI[p] || p).join(' ') + '|' + parole(civico || '').join('');
+const chiavi = new Map(); // con un anno di buste in archivio lo stesso indirizzo si confronta migliaia di volte
+export function chiave(via, civico = '') {
+  let l = chiavi.get(via);
+  if (!l) chiavi.set(via, l = new Map());
+  let k = l.get(civico);
+  if (k === undefined) l.set(civico, k = parole(via).map((p) => TIPI[p] || p).join(' ') + '|' + parole(civico).join(''));
+  return k;
+}
 
 function somiglianza(a, b) {
   if (a === b) return 1;
@@ -127,6 +134,29 @@ export function trovaDoppione(t, tutte) {
   const altri = vecchia.nome && t.nome && !stessoNome(vecchia.nome, t.nome); // stessa casa, persone diverse: forse il codice è letto male
   const conflitto = altri || (vecchia.stato === 'pronta' && t.stato === 'pronta' && !stessoLuogo(vecchia, t));
   return { vecchia, conflitto };
+}
+
+// --- Copia di sicurezza --- Un file rovinato non deve bloccare l'app: i campi mancanti diventano vuoti, quelli sbagliati si tolgono.
+const testi = (x, campi) => Object.fromEntries(campi.map((k) => [k, ['string', 'number'].includes(typeof x[k]) ? String(x[k]) : '']));
+const punto = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon);
+const idBuono = (x) => typeof x?.id === 'string' && /^[\w-]+$/.test(x.id);
+const esitoBuono = (x) => Object.hasOwn(ESITI, x?.esito) && Number.isFinite(x.quando);
+const gpsBuono = (g) => (punto(g) && Number.isFinite(g.acc) ? { lat: g.lat, lon: g.lon, acc: g.acc } : undefined);
+const ultimoEsito = (t) => Math.max(0, t.quando || 0, ...(t.precedenti || []).map((p) => p.quando || 0));
+// La busta da salvare, oppure null se non è valida o se sul telefono ce n'è una lavorata più di recente.
+export function bustaDaCopia(x, sulTelefono) {
+  if (!idBuono(x) || (x.esito && !esitoBuono(x))) return null;
+  const t = { ...x, ...testi(x, ['codice', 'nome', 'via', 'civico', 'comune', 'nota']), stato: x.stato === 'pronta' && x.via ? 'pronta' : 'controllare', creato: Number.isFinite(x.creato) ? x.creato : Date.now() };
+  delete t.foto;
+  if (!punto(t)) Object.assign(t, { lat: null, lon: null });
+  if (t.gps && !(t.gps = gpsBuono(t.gps))) delete t.gps;
+  for (const [k, buono] of [['precedenti', esitoBuono], ['codici', (c) => typeof c === 'string'], ['dubbi', (c) => typeof c === 'string']]) if (k in t) t[k] = Array.isArray(t[k]) ? t[k].filter(buono) : [];
+  return sulTelefono && (sulTelefono.stato === 'lettura' || ultimoEsito(sulTelefono) > ultimoEsito(t)) ? null : t;
+}
+export function postoDaCopia(x) {
+  if (!idBuono(x)) return null;
+  const p = { ...x, ...testi(x, ['nome', 'via', 'civico', 'comune', 'dove']), quando: Number.isFinite(x.quando) ? x.quando : Date.now() };
+  return punto(p) ? p : Object.assign(p, { lat: null, lon: null });
 }
 
 // Porta nella vecchia ciò che la nuova ha in più. Un esito di un giorno passato va tra i precedenti e la tappa si riapre.
@@ -465,7 +495,17 @@ export function orari(tappa, storico) {
   }
   return { volte, solito: volte.length >= 3 && solito.n * 2 > volte.length ? solito : null };
 }
-export const avvisi = (tappa, storico) => storico.filter((s) => s.id !== tappa.id && ESITI[s.esito]?.nonTrovato
+// L'elenco chiede gli avvisi per ogni busta sullo stesso archivio: si raggruppa per indirizzo una volta sola.
+const perIndirizzo = new WeakMap();
+function allIndirizzo(tappa, storico) {
+  let m = perIndirizzo.get(storico);
+  if (!m) {
+    perIndirizzo.set(storico, m = new Map());
+    for (const s of storico) { const k = chiave(s.via, s.civico); if (m.has(k)) m.get(k).push(s); else m.set(k, [s]); }
+  }
+  return m.get(chiave(tappa.via, tappa.civico)) || [];
+}
+export const avvisi = (tappa, storico) => allIndirizzo(tappa, storico).filter((s) => s.id !== tappa.id && ESITI[s.esito]?.nonTrovato
   && stessoLuogo(s, tappa)
   && !(s.nome && tappa.nome && !stessoNome(s.nome, tappa.nome)));
 
