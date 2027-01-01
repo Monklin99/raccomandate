@@ -352,3 +352,39 @@ test('foto di lavoro: codice di 4 cifre, numero del mazzo, macchie accanto a civ
   assert.equal(t('INDIRIZZO ASSENTE').nome, '');
   assert.equal(unisciLetture({ codice: '7030', via: '' }, { codice: '70305', via: '' }).codice, '70305');
 });
+
+test('civico: bis, palazzo, piano e scala non confondono il portone', () => {
+  const t = (via) => trovaIndirizzo(`ROSSI MARIO\n${via}\n50059 VINCI`, { ...ZONE, Scala: { vie: {}, frazioni: [] } });
+  for (const [via, civico] of [['VIA ROMA 12 BIS', '12BIS'], ['VIA ROMA 12/TER', '12TER'], ['VIA ROMA 12BIS', '12BIS'], ['VIA ROMA PALAZZO 3 N. 12', '12'], ['VIA ROMA 12 P. 2', '12'], ['VIA ROMA 12 B', '12B'], ['VIA ROMA 12 SCALA B INT. 4', '12']]) assert.deepEqual([t(via).civico, t(via).comune], [civico, 'Vinci'], via);
+  const d = (f) => daVoce(f, ZONE).civico;
+  assert.deepEqual([d('Rossi Mario via Roma 12 a Vinci'), d('Rossi Mario via Roma 12 barra A Vinci')], ['12', '12A']);
+});
+
+test('comune scritto in minuscolo: stessa posizione', () => {
+  const z = { Agropoli: { vie: { 'Via Roma': { c: [40, 15], n: { 3: [41, 16] } } } } };
+  assert.equal(posizione('via roma', '3', z, [], 'agropoli').lat, 41);
+  assert.deepEqual([L.nomeComune('AGROPOLI', z), L.nomeComune('Altrove', z), L.nomeComune('', z)], ['Agropoli', 'Altrove', '']);
+});
+
+test('copia vecchia: non copre quello che è stato cambiato dopo', () => {
+  const b = { id: 'a', via: 'Via Roma', civico: '1', stato: 'pronta', creato: 1 };
+  assert.equal(L.bustaDaCopia({ ...b, modificata: 5 }, { ...b, civico: '9', modificata: 8 }), null);
+  assert.equal(L.bustaDaCopia({ ...b, esito: 'consegnata', quando: 5 }, { ...b, modificata: 8 }), null, 'esito annullato dopo la copia');
+  assert.equal(L.bustaDaCopia({ ...b, modificata: 9 }, { ...b, modificata: 8 }).id, 'a');
+  assert.ok(L.piuRecente({ modificata: 2 }, {})); assert.ok(!L.piuRecente(undefined, {})); assert.ok(!L.piuRecente({}, {}));
+  const r = L.bustaDaCopia({ ...b, per: 'zzz', ordine: 'ciao', modificata: 'x' });
+  assert.deepEqual([r.per, r.ordine, r.modificata], [undefined, undefined, undefined]);
+});
+
+test('stesso codice su due buste separate: si unisce a quella con lo stesso indirizzo', () => {
+  const b = (id, civico) => ({ id, codici: ['71003'], nome: 'Rossi Mario', via: 'Via Roma', civico, comune: 'Agropoli' });
+  const r = L.trovaDoppione(b('n', '9'), [b('a', '4'), b('b', '9')]);
+  assert.deepEqual([r.vecchia.id, r.conflitto], ['b', false]);
+  assert.equal(L.trovaDoppione(b('n', '7'), [b('a', '4'), b('b', '9')]).conflitto, true);
+});
+
+test('Mario e Maria nella stessa casa sono due persone', () => {
+  const p = { id: 'p', nome: 'Rossi Mario', via: 'Via Roma', civico: '4', comune: 'Agropoli', dove: 'Bar' }, t = (nome) => postiPer({ ...p, id: 't', nome }, [p], nome).certo;
+  assert.equal(t('Rossi Maria'), undefined);
+  assert.equal(t('Rossi Mario'), p); assert.equal(t('Rossi Marjo'), p); assert.equal(t('Rosso Mario'), p);
+});

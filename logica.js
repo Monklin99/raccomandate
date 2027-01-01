@@ -77,11 +77,14 @@ function confronta(riga, via) {
 
 function civicoDopo(riga, pos) {
   for (let i = pos + 1; i < riga.length; i++) {
+    if (i > pos + 1 && /^(PALAZZO|PAL|PALAZZINA|INT|INTERNO|PIANO)$/.test(riga[i - 1])) continue; // "Palazzo 3 n. 12": il civico è 12
+    const bis = riga.slice(i, i + 2).join('').match(/^\d{1,4}(BIS|TER)/); // 12 bis è un altro portone
+    if (bis) return bis[0];
     if (riga[i] === 'SNC' || riga.slice(i, i + 3).join('') === 'SNC') return 'SNC';
     // Tra cifre la lettura confonde O, I, L, S, B con 0, 1, 1, 5, 8. In fondo può essere una lettera vera: 12B.
     const x = /\d/.test(riga[i]) ? riga[i].replace(/[OILSB](?=[\dOILSB])|(?<=\d)[OIL]$/g, (c) => ({ O: 0, I: 1, L: 1, S: 5, B: 8 })[c]) : /^[IL]$/.test(riga[i]) && i === riga.length - 1 ? '1' : riga[i];
     const m = x.match(/^(\d{1,4})([A-Z]?)$/);
-    if (m) return m[1] + (m[2] || (/^[A-Z]$/.test(riga[i + 1] || '') ? riga[i + 1] : ''));
+    if (m) return m[1] + (m[2] || (/^[A-Z]$/.test(riga[i + 1] || '') && !(/^[NP]$/.test(riga[i + 1]) && /^\d{1,3}$/.test(riga[i + 2] || '')) ? riga[i + 1] : '')); // "12 p. 2" è il piano
   }
   return '';
 }
@@ -139,8 +142,10 @@ export const chiaveCodice = (c) => (c || '').toUpperCase().replace(/[^A-Z0-9]/g,
 
 // Stesso codice = stessa raccomandata. conflitto: gli indirizzi sono diversi: decide la persona.
 export function trovaDoppione(t, tutte) {
-  const vecchia = tutte.find((x) => x.id !== t.id && x.codici?.some((c) => t.codici?.includes(c)));
-  if (!vecchia) return null;
+  const stessi = tutte.filter((x) => x.id !== t.id && x.codici?.some((c) => t.codici?.includes(c))).map((x) => confrontaBuste(t, x));
+  return stessi.find((x) => !x.conflitto) || stessi[0] || null; // tenute separate con lo stesso codice: vale quella con lo stesso indirizzo
+}
+function confrontaBuste(t, vecchia) {
   const altri = vecchia.nome && t.nome && !stessoNome(vecchia.nome, t.nome); // stessa casa, persone diverse: forse il codice è letto male
   const conflitto = altri || !!(vecchia.via && t.via && !stessoLuogo(vecchia, t)); // anche se l'indirizzo è incerto: unire da soli due buste diverse ne farebbe sparire una
   return { vecchia, conflitto };
@@ -152,10 +157,12 @@ const punto = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon);
 const idBuono = (x) => typeof x?.id === 'string' && /^[\w-]+$/.test(x.id);
 const esitoBuono = (x) => Object.hasOwn(ESITI, x?.esito) && Number.isFinite(x.quando);
 const gpsBuono = (g) => (punto(g) && Number.isFinite(g.acc) ? { lat: g.lat, lon: g.lon, acc: g.acc } : undefined);
-const ultimoEsito = (t) => Math.max(0, t.quando || 0, ...(t.precedenti || []).map((p) => p.quando || 0));
+const ultimoEsito = (t) => Math.max(0, t.quando || 0, t.modificata || 0, ...(t.precedenti || []).map((p) => p.quando || 0));
 function pulisci(t) {
   if (!punto(t)) Object.assign(t, { lat: null, lon: null });
   if (t.gps && !(t.gps = gpsBuono(t.gps))) delete t.gps;
+  for (const k of ['ordine', 'modificata']) if (k in t && !Number.isFinite(t[k])) delete t[k];
+  if ('per' in t && !/^\d{4}-\d\d-\d\d$/.test(t.per)) delete t.per;
   for (const [k, buono] of [['precedenti', esitoBuono], ['codici', (c) => typeof c === 'string'], ['dubbi', (c) => typeof c === 'string']]) if (k in t) t[k] = Array.isArray(t[k]) ? t[k].filter(buono) : [];
   return t;
 }
@@ -176,6 +183,8 @@ export function bustaDaCopia(x, sulTelefono) {
   delete t.foto;
   return sulTelefono && (sulTelefono.stato === 'lettura' || ultimoEsito(sulTelefono) > ultimoEsito(t)) ? null : t;
 }
+// Posti, note e nomi: quello sul telefono resta se è stato cambiato dopo la copia.
+export const piuRecente = (mio, copia) => (mio?.modificata || 0) > (copia.modificata || 0);
 export function postoDaCopia(x) {
   if (!idBuono(x)) return null;
   const p = { ...x, ...testi(x, ['nome', 'via', 'civico', 'comune', 'dove']), quando: Number.isFinite(x.quando) ? x.quando : Date.now() };
@@ -198,9 +207,11 @@ export function fondi(vecchia, nuova, inizioOggi) {
   return vecchia;
 }
 
+// Una lettera letta male non conta, ma Mario e Maria sono due persone: due nomi veri e diversi non sono lo stesso.
+const stessaParola = (x, n) => x === n || (somiglianza(x, n) >= 0.8 && !(NOMI.has(x) && NOMI.has(n)));
 export function stessoNome(a, b) {
   const [corto, lungo] = [parole(a), parole(b)].sort((x, y) => x.length - y.length);
-  return corto.length > 0 && corto.every((n) => lungo.some((x) => somiglianza(x, n) >= 0.8));
+  return corto.length > 0 && corto.every((n) => lungo.some((x) => stessaParola(x, n)));
 }
 
 // Nomi più comuni: servono solo a scegliere tra due letture diverse, mai a cambiare un nome letto.
@@ -259,7 +270,8 @@ export function perCittaVia(l) {
 // Dal testo letto sulla busta a nome, via, civico e comune. sicuro=false: va controllato a mano.
 export function trovaIndirizzo(testo, zone) {
   const grezze = testo.split('\n').filter((r) => parole(r).length);
-  const righe = grezze.map((r) => parole(r.replace(/(\d)\s+["“”'‘’]+\s*\p{L}\s*$/u, '$1'))); // 94 "e: una macchia, non il civico 94E
+  // "Scala B" è una scala, non il comune di Scala.
+  const righe = grezze.map((r) => parole(r.replace(/\bscala\s+(?:[a-z]|\d{1,2})\b/i, ' ').replace(/(\d)\s+["“”'‘’]+\s*\p{L}\s*$/u, '$1'))); // 94 "e: una macchia, non il civico 94E
   // Prima solo nei comuni nominati: più veloce e meno errori. Se non basta, in tutti.
   const nominati = Object.fromEntries(righe.map((r) => comuneIn(r, zone)).filter(Boolean).map((c) => [c, zone[c]]));
   const stretta = cerca(grezze, righe, nominati, zone);
@@ -343,7 +355,8 @@ function viaDi(z, via) { // la via con quel nome, anche scritto in altro modo o 
 
 // Altri nomi della stessa strada: quelli della mappa ("ora" = nome di oggi) più quelli aggiunti a mano, nomi = [{ via, comune, nome }].
 const gemelle = new WeakMap();
-const zonaDi = (comune, zone) => zone[comune] || zone[Object.keys(zone).find((c) => comune && chiave(c) === chiave(comune))];
+export const nomeComune = (comune, zone) => (zone[comune] ? comune : Object.keys(zone).find((c) => comune && chiave(c) === chiave(comune)) || comune); // scritto a mano "agropoli" è Agropoli
+const zonaDi = (comune, zone) => zone[nomeComune(comune, zone)];
 export function altriNomi(t, zone, nomi = []) {
   if (!t.via) return [];
   const z = zonaDi(t.comune, zone), qui = chiave(t.via), l = new Map();
@@ -377,7 +390,7 @@ export function posizione(via, civico, zone = {}, storico = [], comune = '') {
   const visto = civico && storico.findLast((s) => s.gps && !s.posto && s.gps.acc <= 40 && !['errato', 'incompleto'].includes(s.esito) && stessoLuogo(s, { via, civico, comune }));
   if (visto) return { lat: visto.gps.lat, lon: visto.gps.lon, precisione: 'civico' };
   // Stessa via in più comuni e comune ignoto: meglio non indovinare.
-  const con = (comune ? (zone[comune] ? [zone[comune]] : []) : Object.values(zone)).map((z) => viaDi(z, via)).filter(Boolean);
+  const con = (comune ? [zonaDi(comune, zone)].filter(Boolean) : Object.values(zone)).map((z) => viaDi(z, via)).filter(Boolean);
   if (con.length !== 1) return { lat: null, lon: null, precisione: 'nessuna' };
   const v = con[0], n1 = civici(v);
   const da = (p, precisione) => ({ lat: p[0], lon: p[1], precisione });
@@ -570,7 +583,7 @@ export function postiPer(tappa, posti, testo = '') {
   const possibili = posti.filter((p) => p.via && stessoLuogo(p, tappa)
     && !(p.nome && tappa.nome && !stessoNome(p.nome, tappa.nome)));
   const lette = parole(testo);
-  const combacia = (p) => parole(p.nome || '').every((n) => lette.some((x) => somiglianza(x, n) >= 0.8));
+  const combacia = (p) => parole(p.nome || '').every((n) => lette.some((x) => stessaParola(x, n)));
   const conNome = possibili.filter((p) => parole(p.nome || '').length && combacia(p));
   return { possibili, certo: conNome.at(-1) || possibili.filter((p) => !parole(p.nome || '').length).at(-1) };
 }
@@ -602,7 +615,7 @@ export function daVoce(frase, zone) {
   const p = prima.split(/\s+/);
   const i = p.findIndex((x) => TIPI[parole(x).join('')] && x.length > 1);
   if (i < 0) return { nome: prima.replace(/[\s,]+$/, ''), via: '', civico: '', comune: '', dove };
-  const nome = p.slice(0, i).join(' ').replace(/[\s,]+$/, ''), resto = p.slice(i).join(' ').replace(/\bnumero\s+(?=\d)/i, '');
+  const nome = p.slice(0, i).join(' ').replace(/[\s,]+$/, ''), resto = p.slice(i).join(' ').replace(/\bnumero\s+(?=\d)/i, '').replace(/(\d)\s+(?:barra|slash)\s+(?=[a-z\d]\b)/i, '$1/').replace(/(\d)\s+ad?\s+(?=\p{L}{2})/iu, '$1 '); // "12 a Agropoli" non è 12A
   const t = trovaIndirizzo(resto, zone);
   if (t.via) return { nome, via: t.via, civico: t.civico, comune: t.comune, dove };
   const m = resto.match(/^(.*?\D)[\s,]+(\d{1,4}(?:\s*\/?\s*[a-z])?)$/i); // via non in mappa: resta com'è stata detta
