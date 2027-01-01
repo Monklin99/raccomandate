@@ -32,6 +32,11 @@ export async function leggiBusta(img, riconosci, zone) {
   if (new Set(codici.filter((c) => /^\d{5}$/.test(c))).size > 1) dubbi.push('codice');
   return { ...esito, testo, dubbi };
 }
+// Occhiata mentre si inquadra: un passaggio solo sul riquadro bianco della fotocamera. Serve a mirare, i dati li dà leggiBusta dopo lo scatto.
+export async function occhiata(img, riconosci, zone, larghezza = 1000) {
+  const { testo } = await riconosci(prepara(img, { riquadro: [0.06, 0.22, 0.88, 0.56], larghezza }));
+  return { ...trovaIndirizzo(testo, zone), parole: parole(testo).filter((p) => p.length > 2).length };
+}
 // Rilegge solo la riga del nome, più piccola e più grande: una lettera incerta (Iannone, Tannone) cambia, una chiara no.
 async function nomeConfermato(nome, tela, righe, riconosci) {
   const n = parole(nome), r = n.length && righe.find((x) => n.every((p) => parole(x.testo).includes(p)));

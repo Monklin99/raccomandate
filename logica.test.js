@@ -314,3 +314,28 @@ test('un anno di lavoro in archivio: elenco ancora veloce', () => {
   for (let i = 0; i < 100; i++) assert.ok(L.avvisi({ ...b(i), id: 'x' }, st).length > 0);
   assert.ok(performance.now() - t < 1500);
 });
+
+test('lavorate per città e via: stessa via scritta in due modi, civici in ordine, città mancante', () => {
+  const t = (id, comune, via, civico, quando = 1) => ({ id, comune, via, civico, quando });
+  const g = L.perCittaVia([t('a', 'Bellizzi', 'Via Roma', '20'), t('b', 'Agropoli', 'Via Roma', '20'), t('c', 'Agropoli', 'V. Roma', '3/5'), t('d', 'AGROPOLI', 'Corso Italia', '1'), t('e', '', undefined, undefined), t('f', 'Agropoli', 'Via Roma', '20', 2)]);
+  assert.deepEqual(g.map(([c, v]) => [c, v.map(([n, x]) => [n, x.map((y) => y.id).join('')])]),
+    [['Agropoli', [['Corso Italia', 'd'], ['Via Roma', 'cfb']]], ['Bellizzi', [['Via Roma', 'a']]], ['Città non letta', [['Via non letta', 'e']]]]);
+});
+
+test('busta rovinata in memoria: si ripara, quella buona resta uguale', () => {
+  const buona = { id: 'a', stato: 'pronta', creato: 5, codice: '1', nome: 'Anna', via: 'Via Roma', civico: '1', comune: 'Agropoli', nota: '', lat: 1, lon: 2, esito: 'assente', quando: 9, gps: { lat: 1, lon: 2, acc: 3 }, codici: ['1'], per: '2026-12-31', ordine: 4 };
+  assert.deepEqual(L.ripara(buona), buona);
+  assert.equal(L.ripara(null), null); assert.equal(L.ripara({ via: 'x' }), null);
+  const r = L.ripara({ id: 'b', esito: 'boh', quando: 3, via: null, precedenti: 'no', codici: null, stato: 'pronta' });
+  assert.deepEqual([r.esito, r.quando, r.via, r.precedenti, r.codici, r.stato, r.nota], [undefined, undefined, '', [], [], 'controllare', '']);
+  assert.equal(L.ripara({ id: 'c', esito: 'assente', creato: 7, stato: 'pronta' }).quando, 7);
+  assert.equal(L.ripara({ id: 'd', stato: 'lettura' }).stato, 'controllare');
+  assert.equal(L.ripara({ id: 'e', stato: 'lettura', foto: { size: 9 } }).stato, 'lettura');
+});
+
+test('stesso codice e indirizzi diversi, anche incerti: non si uniscono da sole', () => {
+  const a = { id: 'a', stato: 'pronta', codici: ['71003'], nome: 'Rossi Mario', via: 'Via Roma', civico: '4', comune: 'Agropoli' };
+  assert.equal(L.trovaDoppione({ ...a, id: 'b', stato: 'controllare', civico: '9' }, [a]).conflitto, true);
+  assert.equal(L.trovaDoppione({ ...a, id: 'b', stato: 'controllare' }, [a]).conflitto, false);
+  assert.equal(L.trovaDoppione({ ...a, id: 'b', stato: 'controllare', via: '', civico: '' }, [a]).conflitto, false);
+});

@@ -127,12 +127,12 @@ function codiceSopra(righe, i) {
 // Per il confronto: lettere e cifre che la lettura confonde contano uguali.
 export const chiaveCodice = (c) => (c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 
-// Stesso codice = stessa raccomandata. conflitto: gli indirizzi, letti bene, sono diversi: decide la persona.
+// Stesso codice = stessa raccomandata. conflitto: gli indirizzi sono diversi: decide la persona.
 export function trovaDoppione(t, tutte) {
   const vecchia = tutte.find((x) => x.id !== t.id && x.codici?.some((c) => t.codici?.includes(c)));
   if (!vecchia) return null;
   const altri = vecchia.nome && t.nome && !stessoNome(vecchia.nome, t.nome); // stessa casa, persone diverse: forse il codice è letto male
-  const conflitto = altri || (vecchia.stato === 'pronta' && t.stato === 'pronta' && !stessoLuogo(vecchia, t));
+  const conflitto = altri || !!(vecchia.via && t.via && !stessoLuogo(vecchia, t)); // anche se l'indirizzo è incerto: unire da soli due buste diverse ne farebbe sparire una
   return { vecchia, conflitto };
 }
 
@@ -143,14 +143,27 @@ const idBuono = (x) => typeof x?.id === 'string' && /^[\w-]+$/.test(x.id);
 const esitoBuono = (x) => Object.hasOwn(ESITI, x?.esito) && Number.isFinite(x.quando);
 const gpsBuono = (g) => (punto(g) && Number.isFinite(g.acc) ? { lat: g.lat, lon: g.lon, acc: g.acc } : undefined);
 const ultimoEsito = (t) => Math.max(0, t.quando || 0, ...(t.precedenti || []).map((p) => p.quando || 0));
-// La busta da salvare, oppure null se non è valida o se sul telefono ce n'è una lavorata più di recente.
-export function bustaDaCopia(x, sulTelefono) {
-  if (!idBuono(x) || (x.esito && !esitoBuono(x))) return null;
-  const t = { ...x, ...testi(x, ['codice', 'nome', 'via', 'civico', 'comune', 'nota']), stato: x.stato === 'pronta' && x.via ? 'pronta' : 'controllare', creato: Number.isFinite(x.creato) ? x.creato : Date.now() };
-  delete t.foto;
+function pulisci(t) {
   if (!punto(t)) Object.assign(t, { lat: null, lon: null });
   if (t.gps && !(t.gps = gpsBuono(t.gps))) delete t.gps;
   for (const [k, buono] of [['precedenti', esitoBuono], ['codici', (c) => typeof c === 'string'], ['dubbi', (c) => typeof c === 'string']]) if (k in t) t[k] = Array.isArray(t[k]) ? t[k].filter(buono) : [];
+  return t;
+}
+// All'apertura: una busta rovinata in memoria va tra quelle da controllare, invece di bloccare tutte le schermate. null: non si può usare.
+export function ripara(x) {
+  if (typeof x?.id !== 'string') return null;
+  const t = pulisci({ ...x, ...testi(x, ['codice', 'nome', 'via', 'civico', 'comune', 'nota']) });
+  if (!Number.isFinite(t.creato)) t.creato = Date.now();
+  if (t.esito && Object.hasOwn(ESITI, t.esito)) { if (!Number.isFinite(t.quando)) t.quando = t.creato; }
+  else if (t.esito) { delete t.esito; delete t.quando; t.stato = 'controllare'; }
+  if (!['pronta', 'controllare', 'lettura'].includes(t.stato) || (t.stato === 'lettura' && !(t.foto?.size > 0))) t.stato = 'controllare';
+  return t;
+}
+// La busta da salvare, oppure null se non è valida o se sul telefono ce n'è una lavorata più di recente.
+export function bustaDaCopia(x, sulTelefono) {
+  if (!idBuono(x) || (x.esito && !esitoBuono(x))) return null;
+  const t = pulisci({ ...x, ...testi(x, ['codice', 'nome', 'via', 'civico', 'comune', 'nota']), stato: x.stato === 'pronta' && x.via ? 'pronta' : 'controllare', creato: Number.isFinite(x.creato) ? x.creato : Date.now() });
+  delete t.foto;
   return sulTelefono && (sulTelefono.stato === 'lettura' || ultimoEsito(sulTelefono) > ultimoEsito(t)) ? null : t;
 }
 export function postoDaCopia(x) {
@@ -220,6 +233,17 @@ export function comuneIn(p, zone) {
 }
 export const stessoLuogo = (a, b) => chiave(a.via, a.civico) === chiave(b.via, b.civico)
   && (!a.comune || !b.comune || chiave(a.comune) === chiave(b.comune)); // comune non indicato: vale per tutti
+
+// Lavorate per città e poi per via, in ordine alfabetico: [[città, [[via, buste]]]]. "V. Roma" e "Via Roma" sono la stessa via.
+export function perCittaVia(l) {
+  const gruppi = (x, campo, vuoto) => {
+    const g = new Map();
+    for (const t of x) { const k = chiave(t[campo] || ''); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
+    return [...g.values()].map((y) => [y[0][campo] || vuoto, y]).sort((a, b) => a[0].localeCompare(b[0], 'it', { sensitivity: 'base' }));
+  };
+  return gruppi(l, 'comune', 'Città non letta').map(([c, x]) => [c, gruppi(x, 'via', 'Via non letta')
+    .map(([v, y]) => [v, y.sort((a, b) => (a.civico || '').localeCompare(b.civico || '', 'it', { numeric: true }) || b.quando - a.quando)])]);
+}
 
 // Dal testo letto sulla busta a nome, via, civico e comune. sicuro=false: va controllato a mano.
 export function trovaIndirizzo(testo, zone) {

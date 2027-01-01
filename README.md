@@ -6,7 +6,7 @@ L'app del postino per le raccomandate: fotografa le buste, legge gli indirizzi, 
 
 La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Posti diversi:** destinatari trovati in un posto diverso dall'indirizzo scritto sulla busta (nome, indirizzo scritto, dove, GPS).
-- **Buste:** fotografa le buste e controlla gli indirizzi.
+- **Buste:** fotografa le buste e controlla gli indirizzi. Torcia e avviso di poca luce nella fotocamera. Mentre inquadri l'app legge già e scrive cosa vede: riquadro verde = indirizzo riconosciuto.
 - **Borsa Oggi / Domani:** in Buste. Le foto vanno nella borsa aperta; "Modifica la borsa" sposta o toglie più buste insieme. Quella di domani diventa di oggi da sola.
 - **Paesi:** elenco e percorso divisi per comune; prima di cambiare paese mostra le buste rimaste lì.
 - **Stesso palazzo:** stessa via, civico e comune = una fermata con un numero solo; ogni busta ha il suo esito. Senza civico restano separate.
@@ -17,7 +17,9 @@ La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Orari:** ora in cui è stato premuto "Consegnata" per quella persona a quell'indirizzo; da 3 giorni diversi in su la fascia di due ore più frequente. Spariscono se si cancellano le lavorate.
 - **Crea percorso:** mappa con le tappe numerate, partenza a scelta, ordine più corto o spostato a mano, apertura in Google Maps a gruppi di 10. Registra esito, ora e GPS. Se una busta ha un posto diverso registrato, il percorso porta lì.
 
-Il pulsante in alto a destra apre le impostazioni: vie del comune, conteggi e ricerca, copia di sicurezza.
+- **Archivio lavorate:** tutte le buste con un esito, divise per città e poi per via, con conteggi e ricerca. Toccandone una si correggono dati, nota ed esito: ora e GPS restano quelli della consegna.
+
+Il pulsante in alto a destra apre le impostazioni: vie del comune, copia di sicurezza, cancellazione.
 
 **Avvio sul computer:** da questa cartella `py -m http.server 8123 --bind 127.0.0.1`, poi http://localhost:8123
 **Test:** `node --test`
