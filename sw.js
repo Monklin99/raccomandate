@@ -4,7 +4,8 @@ const COPIA = 'raccomandate-1';
 const FILE = ['./', 'index.html', 'app.js', 'logica.js', 'immagine.js', 'lettura.js', 'mappa.js', 'manifest.webmanifest', 'icona.svg', 'icona-192.png', 'icona-512.png', 'icona-piena-512.png'];
 // Tutti i file o nessuno: con la rete che va e viene non si mescolano due versioni.
 const aggiorna = async () => {
-  const r = await Promise.all(FILE.map((f) => fetch(new Request(f, { cache: 'no-cache' }))));
+  // GitHub tiene le copie per 10 minuti e ogni file scade per conto suo: "?v=" le salta, o arriverebbero file nuovi e vecchi insieme.
+  const v = Date.now(), r = await Promise.all(FILE.map((f) => fetch(new Request(`${f}?v=${v}`, { cache: 'no-cache' }))));
   if (!r.every((x) => x.ok)) throw new Error('aggiornamento incompleto');
   const c = await caches.open(COPIA);
   await Promise.all(r.map((x, i) => c.put(FILE[i], x)));

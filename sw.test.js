@@ -10,9 +10,9 @@ function telefono() {
   const cache = { put: async (q, r) => { copia.set(url(q), r); } };
   const caches = { open: async () => cache, match: async (q) => copia.get(url(q)), keys: async () => [] };
   const fetch = async (q) => {
-    if (s.rete === 'no' || (s.rete === 'a metà' && url(q).endsWith('logica.js'))) throw new Error('senza rete');
+    if (s.rete === 'no' || (s.rete === 'a metà' && url(q).includes('logica.js'))) throw new Error('senza rete');
     if (s.rete === 'ferma') return new Promise(() => {}); // poco campo: non risponde e non fallisce
-    return { ok: true, testo: `v${s.versione}`, clone() { return this; } };
+    return { ok: true, testo: `v${s.github && !/[?]v=/.test(url(q)) && !url(q).endsWith('app.js') ? 1 : s.versione}`, clone() { return this; } };
   };
   vm.runInNewContext(fs.readFileSync(new URL('./sw.js', import.meta.url), 'utf8'),
     { self: { addEventListener: (n, f) => { ascolta[n] = f; }, skipWaiting() {} }, caches, fetch, URL, Request, setTimeout: (f) => f(), location: { origin: 'http://a' } });
@@ -32,6 +32,11 @@ test('una versione nuova arriva alla seconda apertura, tutta insieme', async () 
   t.rete = 'a metà'; await t.chiedi('./', 'navigate');
   assert.deepEqual(await versioni(t), ['v1', 'v1', 'v1'], 'aggiornamento a metà: resta la vecchia');
   t.rete = 'si'; assert.equal(await t.chiedi('./', 'navigate'), 'v1');
+  assert.deepEqual(await versioni(t), ['v2', 'v2', 'v2']);
+});
+test('subito dopo una pubblicazione GitHub dà ancora qualche file vecchio: le versioni non si mescolano', async () => {
+  const t = telefono(); await t.installa(); t.versione = 2; t.github = true;
+  await t.chiedi('./', 'navigate');
   assert.deepEqual(await versioni(t), ['v2', 'v2', 'v2']);
 });
 test('un indirizzo di prova con "?" non sporca la copia', async () => {
