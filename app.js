@@ -161,10 +161,22 @@ let flusso, siApre = false;
 let torcia = false, luce, riapri = false, scatto = false;
 function spegni() { clearInterval(luce); torcia = false; flusso?.getTracks().forEach((t) => t.stop()); flusso = null; leggi(); }
 const conTorcia = () => !!flusso?.getVideoTracks()[0].getCapabilities?.().torch;
+// Immagine minuscola del riquadro: se cambia, davanti c'è un'altra busta e il verde di prima non vale più.
+// Sulle foto vere, in media per punto: mano che trema 1,5, altra busta 4,3.
+let letta;
+function miniatura(v) {
+  const c = document.createElement('canvas'); c.width = 16; c.height = 12;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, 16, 12);
+  const d = g.getImageData(1, 3, 14, 6).data, m = [];
+  for (let i = 0; i < d.length; i += 4) m.push(0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]);
+  return m;
+}
+const diversa = (a, b) => a.reduce((n, x, i) => n + Math.abs(x - b[i]), 0) / a.length > 3;
 // Media di luce nel riquadro. Sulle foto vere: sopra 57 anche con l'ombra, circa 52 al buio.
 function guardaLuce() {
   const v = $('.mira video'), p = $('#luce');
   if (!v?.videoWidth || !p) return;
+  if (visto[0] === 'letta' && diversa(letta, miniatura(v))) mostraVisto('', 'Leggo…');
   const c = document.createElement('canvas'); c.width = 48; c.height = 36;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, 48, 36);
   const d = g.getImageData(3, 8, 42, 20).data; let n = 0;
@@ -184,7 +196,7 @@ async function accendi() {
     const sempre = ['focusMode', 'exposureMode', 'whiteBalanceMode'].filter((k) => puo[k]?.includes('continuous')).map((k) => ({ [k]: 'continuous' }));
     if (sempre.length) await t.applyConstraints({ advanced: sempre }).catch(() => {});
     if (!flusso) return;
-    luce = setInterval(guardaLuce, 700);
+    luce = setInterval(guardaLuce, 300);
     visto = ['', 'Preparo la lettura dal vivo…']; dalVivo();
     mostra();
   } catch { avvisa('Fotocamera non disponibile: controlla il permesso, oppure usa "Foto dal telefono".'); } finally { siApre = false; }
@@ -267,9 +279,12 @@ async function dalVivo() {
     try {
       if (!lettori[1]) { await caricaScript(); lettori[1] = await entro(180, window.Tesseract.createWorker('ita')); }
       if (flusso !== mio) continue;
+      const prima = miniatura(v);
       f = await createImageBitmap(v);
       const e = await entro(30, occhiata(f, conTesseract(lettori[1]), zone));
-      if (flusso !== mio || foto !== scatti) continue; // è già un'altra busta
+      if (flusso !== mio || foto !== scatti) continue;
+      if (diversa(prima, miniatura(v))) { mostraVisto('', 'Leggo…'); continue; } // è già un'altra busta
+      letta = prima;
       const dove = [[e.via, e.civico].filter(Boolean).join(' '), e.comune].filter(Boolean).join(', ');
       if (e.sicuro) mostraVisto('letta', `Letto: ${dove}${e.nome ? `, ${e.nome}` : ''}. Scatta!`);
       else if (e.via && e.civico) mostraVisto('', `Forse: ${dove}. Avvicinati un po'.`);

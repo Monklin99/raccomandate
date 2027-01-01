@@ -235,14 +235,15 @@ export const stessoLuogo = (a, b) => chiave(a.via, a.civico) === chiave(b.via, b
   && (!a.comune || !b.comune || chiave(a.comune) === chiave(b.comune)); // comune non indicato: vale per tutti
 
 // Lavorate per città e poi per via, in ordine alfabetico: [[città, [[via, buste]]]]. "V. Roma" e "Via Roma" sono la stessa via.
+const alfabeto = new Intl.Collator('it', { sensitivity: 'base' }).compare, numeri = new Intl.Collator('it', { numeric: true }).compare; // creati una volta: con migliaia di buste localeCompare è lento
 export function perCittaVia(l) {
   const gruppi = (x, campo, vuoto) => {
     const g = new Map();
     for (const t of x) { const k = chiave(t[campo] || ''); if (!g.has(k)) g.set(k, []); g.get(k).push(t); }
-    return [...g.values()].map((y) => [y[0][campo] || vuoto, y]).sort((a, b) => a[0].localeCompare(b[0], 'it', { sensitivity: 'base' }));
+    return [...g.values()].map((y) => [y[0][campo] || vuoto, y]).sort((a, b) => alfabeto(a[0], b[0]));
   };
   return gruppi(l, 'comune', 'Città non letta').map(([c, x]) => [c, gruppi(x, 'via', 'Via non letta')
-    .map(([v, y]) => [v, y.sort((a, b) => (a.civico || '').localeCompare(b.civico || '', 'it', { numeric: true }) || b.quando - a.quando)])]);
+    .map(([v, y]) => [v, y.sort((a, b) => numeri(a.civico || '', b.civico || '') || b.quando - a.quando)])]);
 }
 
 // Dal testo letto sulla busta a nome, via, civico e comune. sicuro=false: va controllato a mano.
