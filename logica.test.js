@@ -339,3 +339,16 @@ test('stesso codice e indirizzi diversi, anche incerti: non si uniscono da sole'
   assert.equal(L.trovaDoppione({ ...a, id: 'b', stato: 'controllare' }, [a]).conflitto, false);
   assert.equal(L.trovaDoppione({ ...a, id: 'b', stato: 'controllare', via: '', civico: '' }, [a]).conflitto, false);
 });
+
+test('foto di lavoro: codice di 4 cifre, numero del mazzo, macchie accanto a civico e nome', () => {
+  const t = (righe) => trovaIndirizzo(righe + '\nVIA ROMA 12\n50059 VINCI', ZONE);
+  assert.equal(t('| i 4082\nROSSI MARIO').codice, '4082');
+  assert.equal(t('TASSA E DIRITTI PAGATI PACCO 1 - 67 2957\nROSSI MARIO').codice, '2957');
+  assert.equal(t('1 2026\nROSSI MARIO').codice, ''); // una data, non un codice
+  assert.equal(t('1501 2345 6789\nROSSI MARIO').codice, '150123456789');
+  assert.equal(trovaIndirizzo('ROSSI MARIO\nVIA ROMA 12 “e\n50059 VINCI', ZONE).civico, '12');
+  assert.equal(trovaIndirizzo('ROSSI MARIO\nVIA ROMA 12 B\n50059 VINCI', ZONE).civico, '12B');
+  assert.equal(t('ROSSI MARIO tema sett n').nome, 'Rossi Mario');
+  assert.equal(t('INDIRIZZO ASSENTE').nome, '');
+  assert.equal(unisciLetture({ codice: '7030', via: '' }, { codice: '70305', via: '' }).codice, '70305');
+});

@@ -1,6 +1,6 @@
 // Legge una busta in due passaggi: trova dove sono i dati, poi ingrandisce e raddrizza solo quel riquadro.
 import { prepara, inclinazione } from './immagine.js';
-import { trovaIndirizzo, unisciLetture, nomeSopra, parole } from './logica.js';
+import { trovaIndirizzo, unisciLetture, nomeSopra, parole, corto } from './logica.js';
 
 const CAP = /\b\W?[8£S]4\d{3}\b.{0,3}\p{L}{3}/iu;
 const DATI = /\b(VIA|VIALE|V\.LE|PIAZZA|P\.ZA|CORSO|CONTRADA|C\.DA|LOC|LOCALITA|LARGO|VICOLO|STRADA|TRAVERSA|LUNGOMARE)\b.{4}/i;
@@ -29,7 +29,8 @@ export async function leggiBusta(img, riconosci, zone) {
   const discorde = a.civico && b.civico && a.via === b.via && a.civico !== b.civico; // "5" e "55": meglio chiedere
   const dubbi = esito.sicuro && !discorde ? [] : ['indirizzo'];
   if (!await nomeConfermato(esito.nome, grande, due.righe, riconosci)) dubbi.push('nome');
-  if (new Set(codici.filter((c) => /^\d{5}$/.test(c))).size > 1) dubbi.push('codice');
+  const corti = codici.filter(corto);
+  if (new Set(corti).size > 1 || (corti.length === 1 && corti[0].length === 4)) dubbi.push('codice'); // 4 cifre viste una volta sola: forse ne manca una
   return { ...esito, testo, dubbi };
 }
 // Occhiata mentre si inquadra: un passaggio solo sul riquadro bianco della fotocamera. Serve a mirare, i dati li dà leggiBusta dopo lo scatto.

@@ -1,7 +1,7 @@
 // Fa funzionare l'app senza rete e con poco campo: i file dell'app rispondono sempre dalla copia, che si aggiorna dopo ogni apertura.
 // Una versione nuova si vede quindi alla seconda apertura.
 const COPIA = 'raccomandate-1';
-const FILE = ['./', 'index.html', 'app.js', 'logica.js', 'immagine.js', 'lettura.js', 'mappa.js', 'manifest.webmanifest', 'icona.svg', 'icona-192.png', 'icona-512.png', 'icona-piena-512.png'];
+const FILE = ['./', 'index.html', 'app.js', 'logica.js', 'immagine.js', 'lettura.js', 'mappa.js', 'strade.js', 'manifest.webmanifest', 'icona.svg', 'icona-192.png', 'icona-512.png', 'icona-piena-512.png'];
 // Tutti i file o nessuno: con la rete che va e viene non si mescolano due versioni.
 const aggiorna = async () => {
   // GitHub tiene le copie per 10 minuti e ogni file scade per conto suo: "?v=" le salta, o arriverebbero file nuovi e vecchi insieme.

@@ -87,7 +87,7 @@ function civicoDopo(riga, pos) {
 }
 
 const TITOLI = /^(SIG|SIGRA|SIGG|SIGNOR|SIGNORA|SIGNORI|GENT|GENTMO|GENTMA|GENTILE|EGR|EGREGIO|SPETT|SPETTLE|DOTT|DOTTSSA|DR|AVV|ING|GEOM|RAG|PROF|MO|MA|RA|LE|SSA|ALLA|AL|DESTINATARIO)$/;
-const NON_NOMI = /RACCOMANDAT|POSTE|ITALIAN|AFFRANC|MITTENT|RICEVUTA|RITORNO|ATTI GIUDIZIARI|COMUNE DI|AGENZIA|INTEGRA|WWW/;
+const NON_NOMI = /RACCOMANDAT|POSTE|ITALIAN|AFFRANC|MITTENT|RICEVUTA|RITORNO|ATTI GIUDIZIARI|COMUNE DI|AGENZIA|INTEGRA|WWW|INDIRIZZO ASSENTE/;
 const maiuscole = (p) => p.toLowerCase().replace(/(^|['’-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
 
 // Il nome sta nelle righe subito sopra la via.
@@ -101,6 +101,8 @@ export function nomeSopra(righe, i) {
       .replace(/\p{L}*\d\p{L}*/gu, (p) => (/\p{L}{2}/u.test(p) && /^\D*\d\D*$/.test(p) ? p.replace(/[01458]/, (c) => ({ 0: 'O', 1: 'I', 4: 'A', 5: 'S', 8: 'B' })[c]) : p));
     if (/\d/.test(r) || NON_NOMI.test(parole(r).join(' ')) || /\bC\/O\b|PRESSO/i.test(r)) continue;
     const nome = r.split(/[^\p{L}'’-]+/u).filter((x) => x.length > 1 && /\p{L}{2}/u.test(x) && !TITOLI.test(parole(x).join('')));
+    // Nome stampato in maiuscolo: le parole minuscole accanto sono scritte della colonna vicina.
+    if (nome.filter((x) => /^\p{Lu}{3}/u.test(x)).length > 1) nome.splice(0, Infinity, ...nome.filter((x) => /^\p{Lu}|^(d[aei]|del|della|in)$/u.test(x)));
     while (nome.length > 2 && parole(nome[0]).join('').length < 3 && !/^(DE|DI|LO|LA|LE|LI|DA|D|EL)$/i.test(nome[0])) nome.shift(); // resto di "Sig." letto male
     if (nome.length >= 2 && nome.length <= 6) return nome.map(maiuscole).join(' ');
   }
@@ -108,12 +110,18 @@ export function nomeSopra(righe, i) {
 }
 
 // Il codice della raccomandata sta sopra il nome: almeno 6 cifre, anche divise da spazi o trattini.
-function codiceSopra(righe, i) {
+function codiceSopra(tutte, i) {
+  const righe = tutte.map((r) => r.replace(/^.*\bPACCO\s+\d+\s*[-–]\s*\d+/i, '')); // "PACCO 1 - 67" è il mazzo, non il codice
   // Codice dell'azienda: 5 cifre da sole, subito sopra il nome. A destra può esserci il numero dell'atto, più lungo.
   for (let k = i - 1; k >= Math.max(0, i - 5); k--) {
     if (/\p{L}{3}/u.test(righe[k])) continue;
     const m = righe[k].match(/(?<![\dA-Z.,\/-])\d{5}(?![\dA-Z.,\/-])/i);
     if (m) return m[0];
+  }
+  // Alcune buste ne hanno 4, sempre da sole nella riga: con altri numeri accanto è una data o un pezzo di un codice lungo.
+  for (let k = i - 1; k >= Math.max(0, i - 5); k--) {
+    const m = !/\p{L}{3}/u.test(righe[k]) && righe[k].match(/^[^\d]*(?<![A-Z.,\/-])(\d{4})(?![A-Z.,\/-])[^\d]*$/i);
+    if (m) return m[1];
   }
   for (let k = i - 1; k >= Math.max(0, i - 7); k--) {
     const r = righe[k].toUpperCase().replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/g, ' ');
@@ -124,6 +132,8 @@ function codiceSopra(righe, i) {
   }
   return '';
 }
+export const corto = (c) => /^\d{4,5}$/.test(c); // il codice dell'azienda
+const codiceMigliore = (a, b) => [a, b].find((c) => /^\d{5}$/.test(c)) || [a, b].find(corto) || a || b;
 // Per il confronto: lettere e cifre che la lettura confonde contano uguali.
 export const chiaveCodice = (c) => (c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 
@@ -199,10 +209,10 @@ const votoNome = (n) => { const p = parole(n); if (/WWW|INTEGRA/.test(p.join(' '
 const nomeMigliore = (a, b) => (votoNome(b) - votoNome(a) || (stessoNome(a, b) ? parole(b).join('').length - parole(a).join('').length : 0)) > 0 ? b : a; // a parità, quello con più lettere: la prima a volte si perde
 // Due letture della stessa foto: ognuna completa l'altra. Se non sono d'accordo sull'indirizzo, decide la persona.
 export function unisciLetture(a, b) {
-  if (!b.via || (a.via && a.sicuro && !b.sicuro)) return { ...a, codice: [a.codice, b.codice].find((c) => /^\d{5}$/.test(c)) || a.codice || b.codice, nome: nomeMigliore(a.nome, b.nome) };
+  if (!b.via || (a.via && a.sicuro && !b.sicuro)) return { ...a, codice: codiceMigliore(a.codice, b.codice), nome: nomeMigliore(a.nome, b.nome) };
   if (!a.via || (b.sicuro && !a.sicuro)) return unisciLetture(b, { ...a, via: '' });
   const nome = nomeMigliore(a.nome, b.nome), stessa = a.via === b.via && a.comune === b.comune;
-  return { ...a, codice: [a.codice, b.codice].find((c) => /^\d{5}$/.test(c)) || a.codice || b.codice, nome, civico: a.civico || (stessa ? b.civico : ''), sicuro: stessa && a.civico === b.civico && a.sicuro };
+  return { ...a, codice: codiceMigliore(a.codice, b.codice), nome, civico: a.civico || (stessa ? b.civico : ''), sicuro: stessa && a.civico === b.civico && a.sicuro };
 }
 
 // zone = { "Centola": { vie: {...}, frazioni: ["Palinuro"] } }. Dice quale comune, o sua frazione, è nominato nelle parole.
@@ -249,7 +259,7 @@ export function perCittaVia(l) {
 // Dal testo letto sulla busta a nome, via, civico e comune. sicuro=false: va controllato a mano.
 export function trovaIndirizzo(testo, zone) {
   const grezze = testo.split('\n').filter((r) => parole(r).length);
-  const righe = grezze.map(parole);
+  const righe = grezze.map((r) => parole(r.replace(/(\d)\s+["“”'‘’]+\s*\p{L}\s*$/u, '$1'))); // 94 "e: una macchia, non il civico 94E
   // Prima solo nei comuni nominati: più veloce e meno errori. Se non basta, in tutti.
   const nominati = Object.fromEntries(righe.map((r) => comuneIn(r, zone)).filter(Boolean).map((c) => [c, zone[c]]));
   const stretta = cerca(grezze, righe, nominati, zone);
@@ -386,33 +396,50 @@ export function metri(a, b) {
   return Math.hypot(x, y) * 6371000;
 }
 
-export function lunghezza(tappe, partenza) {
+// costo(a, b): quanto costa andare da a a b. Senza strade sono i metri in linea d'aria; con strade.js i secondi, diversi tra andata e ritorno.
+export function lunghezza(tappe, partenza, costo = metri) {
   let prima = partenza, tot = 0;
-  for (const t of tappe) { if (prima) tot += metri(prima, t); prima = t; }
+  for (const t of tappe) { if (prima) tot += costo(prima, t); prima = t; }
   return tot;
 }
 
-// ponytail: distanze in linea d'aria, niente sensi unici. Se non basta: matrice stradale di OpenRouteService.
-export function ordina(tappe, partenza) {
+export function ordina(tappe, partenza, costo = metri) {
   const resto = tappe.filter((t) => t.lat != null), senza = tappe.filter((t) => t.lat == null);
-  const giro = [];
+  let giro = [];
   let qui = partenza || resto[0];
   while (resto.length) {
     let m = 0;
-    resto.forEach((t, i) => { if (metri(qui, t) < metri(qui, resto[m])) m = i; });
+    resto.forEach((t, i) => { if (costo(qui, t) < costo(qui, resto[m])) m = i; });
     qui = resto.splice(m, 1)[0];
     giro.push(qui);
   }
-  const d = (a, b) => (a && b ? metri(a, b) : 0);
+  const d = (a, b) => (a && b ? costo(a, b) : 0), n = giro.length;
   for (let meglio = true, volte = 0; meglio && volte < 50; volte++) {
     meglio = false;
-    for (let i = 0; i < giro.length - 1; i++) {
-      for (let j = i + 1; j < giro.length; j++) {
+    // Gira al contrario un pezzo. Con i sensi unici cambia anche il costo dentro il pezzo: av e ind sono le somme all'andata e al ritorno.
+    const av = [0], ind = [0];
+    const somme = () => { for (let k = 1; k < n; k++) { av[k] = av[k - 1] + d(giro[k - 1], giro[k]); ind[k] = ind[k - 1] + d(giro[k], giro[k - 1]); } };
+    somme();
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = i + 1; j < n; j++) {
         const a = i ? giro[i - 1] : partenza, z = giro[j + 1];
-        if (d(a, giro[j]) + d(giro[i], z) < d(a, giro[i]) + d(giro[j], z) - 0.01) {
+        if (d(a, giro[j]) + d(giro[i], z) + ind[j] - ind[i] < d(a, giro[i]) + d(giro[j], z) + av[j] - av[i] - 0.01) {
           giro.splice(i, j - i + 1, ...giro.slice(i, j + 1).reverse());
-          meglio = true;
+          somme(); meglio = true;
         }
+      }
+    }
+    // Sposta una, due o tre tappe di fila in un altro punto, senza girarle.
+    for (let q = 1; q <= 3; q++) {
+      for (let i = 0; i + q <= n; i++) {
+        const pezzo = giro.slice(i, i + q), altre = [...giro.slice(0, i), ...giro.slice(i + q)], a = i ? giro[i - 1] : partenza;
+        const tolto = d(a, pezzo[0]) + d(pezzo[q - 1], giro[i + q]) - d(a, giro[i + q]);
+        let dove = -1, meno = tolto - 0.01;
+        for (let k = 0; k <= altre.length; k++) {
+          const p = k ? altre[k - 1] : partenza, costa = d(p, pezzo[0]) + d(pezzo[q - 1], altre[k]) - d(p, altre[k]);
+          if (costa < meno) { meno = costa; dove = k; }
+        }
+        if (dove >= 0) { giro = [...altre.slice(0, dove), ...pezzo, ...altre.slice(dove)]; meglio = true; }
       }
     }
   }
@@ -425,14 +452,14 @@ export function sposta(lista, da, a) {
   return l;
 }
 // Mette una tappa nuova dove allunga meno il giro, senza toccare l'ordine delle altre.
-export function inserisci(giro, t, partenza) {
-  const d = (a, b) => (a?.lat != null && b?.lat != null ? metri(a, b) : 0);
+export function inserisci(giro, t, partenza, costo = metri) {
+  const d = (a, b) => (a?.lat != null && b?.lat != null ? costo(a, b) : 0);
   let dove = giro.length, meno = Infinity;
   if (t.lat != null) {
     for (let i = 0; i <= giro.length; i++) {
-      const a = i ? giro[i - 1] : partenza, z = giro[i], costo = d(a, t) + d(t, z) - d(a, z);
+      const a = i ? giro[i - 1] : partenza, z = giro[i], inPiu = d(a, t) + d(t, z) - d(a, z);
       if (a?.lat == null && z?.lat == null) continue;
-      if (costo < meno) { meno = costo; dove = i; }
+      if (inPiu < meno) { meno = inPiu; dove = i; }
     }
   }
   return [...giro.slice(0, dove), t, ...giro.slice(dove)];
@@ -449,25 +476,29 @@ export function blocchi(giro, paese) { // tappe di fila nello stesso paese: se s
   return l;
 }
 // Finisce un paese prima di passare al più vicino tra quelli rimasti.
-export function ordinaPaesi(tappe, partenza, paese) {
+export function ordinaPaesi(tappe, partenza, paese, costo = metri) {
   const resto = perPaese(tappe, paese), giro = [];
   let qui = partenza;
-  const lontano = (g) => Math.min(...g.tappe.filter((t) => t.lat != null).map((t) => (qui ? metri(qui, t) : 0))); // senza posizioni: Infinity, va in fondo
+  const lontano = (g) => Math.min(...g.tappe.filter((t) => t.lat != null).map((t) => (qui ? costo(qui, t) : 0))); // senza posizioni: Infinity, va in fondo
   while (resto.length) {
     let m = 0;
     resto.forEach((g, i) => { if (lontano(g) < lontano(resto[m])) m = i; });
-    const l = ordina(resto.splice(m, 1)[0].tappe, qui);
+    const l = ordina(resto.splice(m, 1)[0].tappe, qui, costo);
     giro.push(...l);
     qui = l.findLast((t) => t.lat != null) || qui;
+  }
+  if (costo !== metri) { // ogni tanto l'ordine in linea d'aria capita meglio anche su strada: si tiene il più veloce
+    const aria = ordinaPaesi(tappe, partenza, paese), quanto = (g) => lunghezza(g.filter((t) => t.lat != null), partenza, costo);
+    if (quanto(aria) < quanto(giro)) return aria;
   }
   return giro;
 }
 // Una tappa nuova entra tra quelle del suo paese; un paese nuovo va in fondo.
-export function inserisciPaese(giro, t, partenza, paese) {
+export function inserisciPaese(giro, t, partenza, paese, costo = metri) {
   const b = blocchi(giro, paese).findLast((x) => x.nome === paese(t));
   if (!b) return [...giro, t];
   const fine = b.da + b.tappe.length;
-  return [...giro.slice(0, b.da), ...inserisci(b.tappe, t, giro[b.da - 1] || partenza), ...giro.slice(fine)];
+  return [...giro.slice(0, b.da), ...inserisci(b.tappe, t, giro[b.da - 1] || partenza, costo), ...giro.slice(fine)];
 }
 // --- Fermate --- Stesso posto da raggiungere: stessa via, civico e comune. Senza civico non si sa se è lo stesso portone.
 export function luogo(t) {

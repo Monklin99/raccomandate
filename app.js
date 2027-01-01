@@ -1,7 +1,8 @@
 import { leggiBusta, occhiata, conTesseract } from './lettura.js';
 import { nitidezza } from './immagine.js';
 import { disegna } from './mappa.js';
-import { ripara, perCittaVia, altriNomi, conNomi, sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, bustaDaCopia, postoDaCopia, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
+import { apri as apriStrade, tempi } from './strade.js';
+import { corto, ripara, perCittaVia, altriNomi, conNomi, sposta, perPaese, blocchi, ordinaPaesi, inserisciPaese, luogo, fermate, salta, gruppi, linkMaps, stessoLuogo, orari, dallArchivio, quanti, comuneIn, frazioniDa, ESITI, trovaIndirizzo, costruisciZona, posizione, lunghezza, avvisi, postiPer, bustaDaCopia, postoDaCopia, chiaveCodice, trovaDoppione, fondi, daVoce } from './logica.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -63,6 +64,26 @@ function conDoppio(t) {
 // Partenza scelta ({ nome, lat, lon }; senza nome = dove sono adesso), quando è stato creato il giro, se è stato cambiato a mano.
 const percorso = (await usa('altro', 'readonly', (s) => s.get('percorso'))) || {};
 const salvaPercorso = () => usa('altro', 'readwrite', (s) => s.put(percorso, 'percorso'));
+// Strade della provincia: il file resta nell'archivio, aperto solo quando serve un percorso.
+let strade;
+async function scaricaStrade() {
+  const r = await fetch('dati/strade-salerno.bin');
+  if (!r.ok) throw new Error(r.status);
+  const file = await r.arrayBuffer();
+  strade = await apriStrade(file); // prima si apre: un file rovinato non si salva
+  await usa('altro', 'readwrite', (s) => s.put(file, 'strade'));
+}
+// Tempi su strada tra questi punti, oppure null: allora l'ordine è in linea d'aria.
+async function suStrada(punti) {
+  try {
+    const file = strade ? null : await usa('altro', 'readonly', (s) => s.get('strade'));
+    if (file) strade = await apriStrade(file);
+    return strade ? tempi(strade, punti) : null;
+  } catch (e) { console.error(e); return null; }
+}
+// Resta scritto sopra il giro finché non si rifà.
+const stima = (t) => (!t ? 'Ordine stimato in linea d\'aria: mancano le strade. Con internet le scarichi da Impostazioni, "Carica tutta la provincia di Salerno".'
+  : t.lontane ? `${t.lontane === 1 ? 'Un punto è lontano' : `${t.lontane} punti sono lontani`} dalle strade che conosco: lì l'ordine è stimato in linea d'aria.` : '');
 const FERMATE = 10; // in un link di Google Maps: 9 intermedie più l'arrivo
 let scegliPunto = false;
 async function salva(t) {
@@ -316,8 +337,8 @@ async function leggiCon(k) {
   }
 }
 async function registra(t, esito, barre) {
-  // Il numero di 5 cifre sopra il nome vince: il codice a barre può essere di un'altra busta finita nella foto.
-  const codice = /^\d{5}$/.test(esito.codice) ? esito.codice : barre || esito.codice;
+  // Il numero di 4 o 5 cifre sopra il nome vince: il codice a barre può essere di un'altra busta finita nella foto.
+  const codice = corto(esito.codice) ? esito.codice : barre || esito.codice;
   if (!tappe.has(t.id) || t.stato !== 'lettura') return; // eliminata o già corretta a mano
   Object.assign(t, { codice, codici: codice ? [chiaveCodice(codice)] : [], nome: esito.nome, via: esito.via, civico: esito.civico, comune: esito.comune, nota: esito.vecchia ? `Sulla busta: ${esito.vecchia} (altro nome)` : t.nota, stato: esito.dubbi.length ? 'controllare' : 'pronta', dubbi: esito.dubbi });
   t.letto = { codice, nome: t.nome, via: t.via, civico: t.civico, comune: t.comune }; // la prima lettura resta, per confrontarla con le correzioni
@@ -417,7 +438,7 @@ const VISTE = {
     <div id="lista"></div>`],
   altro: ['Impostazioni', () => `<h2 style="margin-top:0">Comuni dove lavori</h2>
     <button class="pieno largo" data-a="provincia">Carica tutta la provincia di Salerno</button>
-    <p class="tenue">158 comuni, circa 5 MB. Serve internet, una volta sola.</p>
+    <p class="tenue">158 comuni, circa 6 MB con le strade per il percorso. Serve internet, una volta sola.</p>
     ${daProvincia().length ? `<div class="carta"><b>Provincia di Salerno</b><br><small class="tenue">${daProvincia().length} comuni, ${conta(daProvincia())}</small></div>` : ''}
     ${Object.entries(zone).filter(([, z]) => !z.provincia).map(([c, z]) => `<div class="carta comune"><span><b>${esc(c)}</b><br><small class="tenue">${conta([z])}</small></span><button class="no" data-a="togliComune" data-c="${esc(c)}" aria-label="Togli ${esc(c)}">Togli</button></div>`).join('')}
     <label for="comune">Aggiungi altri comuni, separati da virgola</label><input id="comune" autocomplete="off" placeholder="Es. Potenza, Avellino">
@@ -509,6 +530,7 @@ function giro() {
       ${senza ? `<p class="avviso">${senza === 1 ? '1 tappa non ha' : `${senza} tappe non hanno`} una posizione: in Google Maps non c'è.</p>` : ''}` : ''}
     ${nuove.length ? `<h2>${dentro.length ? 'Aggiunte dopo' : 'Da mettere in ordine'}</h2>${dentro.length ? `<button class="pieno largo" data-a="aggiungiAlGiro">Metti nel giro senza cambiare l'ordine (${nuove.length})</button>` : ''}${nuove.map((t) => riga(t, 0, st)).join('')}` : ''}
     ${dentro.length ? `<h2>Il tuo giro</h2><p class="tenue" style="margin:0">Per spostare una tappa trascina la maniglia a destra, oppure toccala per scegliere il numero.</p>
+      ${percorso.stima ? `<p class="avviso">${esc(percorso.stima)}</p>` : ''}
       <div id="tappe">${paesi.map((b) => { const buste = b.tappe.flatMap((f) => f.tappe); return `<h3>${esc(b.nome)} <span class="num">${buste.length}</span>${b.tappe.length < buste.length ? `<small class="tenue">in ${b.tappe.length === 1 ? '1 fermata' : `${b.tappe.length} fermate`}</small>` : ''}${fuori(b.nome, buste)}</h3>${b.tappe.map((f, k) => rigaFermata(f, b.da + k, st)).join('')}`; }).join('')}</div>` : ''}
     ${fatte.length ? `<h2>Fatte oggi</h2>${fatte.map((t) => riga(t)).join('')}` : ''}`;
 }
@@ -1020,20 +1042,24 @@ const AZIONI = {
       qui = await dove();
       percorso.partenza = qui && { lat: qui.lat, lon: qui.lon };
     }
-    const giro = ordinaPaesi(fermate(pronte()), qui, paese);
+    b.textContent = 'Calcolo il percorso…';
+    await new Promise((ok) => setTimeout(ok, 50)); // il conto tiene fermo lo schermo: prima si vede la scritta
+    const tutte = fermate(pronte()), t = await suStrada([...tutte, qui]), giro = ordinaPaesi(tutte, qui, paese, t?.secondi);
     await riordina(giro);
-    Object.assign(percorso, { creato: Date.now(), aMano: false, saltate: [] }); await salvaPercorso();
+    Object.assign(percorso, { creato: Date.now(), aMano: false, saltate: [], stima: stima(t) }); await salvaPercorso();
     mostra();
-    avvisa(`Percorso pronto: circa ${(lunghezza(giro.filter((t) => t.lat != null), qui) / 1000).toFixed(1)} km in linea d'aria.${qui ? '' : ' GPS non disponibile: parto dalla prima tappa.'}`);
+    const con = giro.filter((f) => f.lat != null), km = (lunghezza(con, qui, t?.metri) / 1000).toFixed(1).replace('.', ',');
+    avvisa(`Percorso pronto: circa ${km} km ${t ? `e ${Math.round(lunghezza(con, qui, t.secondi) / 60)} minuti di guida` : 'in linea d\'aria'}.${qui ? '' : ' GPS non disponibile: parto dalla prima tappa.'}`);
   },
   async aggiungiAlGiro() {
     const { dentro, nuove } = pezzi();
-    const giri = fermate(dentro);
-    await riordina(fermate(nuove).reduce((g, f) => {
+    const giri = fermate(dentro), altre = fermate(nuove), parte = iniziato() ? null : percorso.partenza, t = await suStrada([...giri, ...altre, parte]);
+    await riordina(altre.reduce((g, f) => {
       const gia = g.find((x) => luogo(x) === luogo(f)); // palazzo già nel giro: si aggiunge lì
       if (gia) { gia.tappe.push(...f.tappe); return g; }
-      return inserisciPaese(g, f, iniziato() ? null : percorso.partenza, paese);
+      return inserisciPaese(g, f, parte, paese, t?.secondi);
     }, giri));
+    percorso.stima = stima(t); await salvaPercorso();
     mostra(); avvisa(nuove.length === 1 ? 'Tappa messa nel punto più comodo del giro.' : `${nuove.length} tappe messe nei punti più comodi del giro.`);
   },
   partenza: moduloPartenza,
@@ -1072,8 +1098,10 @@ const AZIONI = {
       const d = await r.json();
       for (const z of Object.values(d.zone)) z.provincia = d.nome;
       zone = { ...zone, ...d.zone };
-      await salvaZone(); await ricolloca(); elenco(); mostra();
-      avvisa(`Fatto: ${Object.keys(d.zone).length} comuni salvati sul telefono.`);
+      await salvaZone(); await ricolloca(); elenco();
+      const conStrade = await scaricaStrade().then(() => true, (e) => { console.error(e); return false; });
+      mostra();
+      avvisa(`Fatto: ${Object.keys(d.zone).length} comuni salvati sul telefono.${conStrade ? '' : ' Le strade per il percorso no: riprova più tardi.'}`);
     } catch (e) { console.error(e); b.disabled = false; b.textContent = 'Carica tutta la provincia di Salerno'; avvisa('Caricamento non riuscito: controlla che il computer sia acceso e collegato.'); }
   },
   async togliComune(d) {
@@ -1169,4 +1197,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 elenco(); mostra(); leggi();
+// Chi ha già le vie della provincia riceve le strade da solo, alla prima apertura con internet.
+if (daProvincia().length && !await usa('altro', 'readonly', (s) => s.count('strade'))) scaricaStrade().catch(console.error);
 navigator.serviceWorker?.register('sw.js').catch(console.error);

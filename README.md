@@ -15,7 +15,7 @@ La Home mostra quante buste restano oggi e apre tutto il resto:
 - **Doppio nome:** "Via Roma 4 (Palazzo Verdi)", "Corso Nuovo 3 (anche Via Vecchia)". I nomi vecchi delle strade arrivano dalla mappa; palazzo e altri nomi si scrivono una volta da "Note e nome del palazzo", restano sul telefono ed entrano nella copia di sicurezza. Un altro nome aggiunto a mano viene riconosciuto anche leggendo le buste.
 - **Busta senza civico:** se in archivio c'è la stessa persona (nome e cognome uguali, stessa via e comune) il civico arriva da lì, con posizione, posto diverso, note e avvisi. Va confermato in "Controlla i dati incerti". Con più civici in archivio non sceglie.
 - **Orari:** ora in cui è stato premuto "Consegnata" per quella persona a quell'indirizzo; da 3 giorni diversi in su la fascia di due ore più frequente. Spariscono se si cancellano le lavorate.
-- **Crea percorso:** mappa con le tappe numerate, partenza a scelta, ordine più corto o spostato a mano, apertura in Google Maps a gruppi di 10. Registra esito, ora e GPS. Se una busta ha un posto diverso registrato, il percorso porta lì.
+- **Crea percorso:** mappa con le tappe numerate, partenza a scelta, ordine più veloce sulle strade vere o spostato a mano, apertura in Google Maps a gruppi di 10. Registra esito, ora e GPS. Se una busta ha un posto diverso registrato, il percorso porta lì.
 
 - **Archivio lavorate:** tutte le buste con un esito, divise per città e poi per via, con conteggi e ricerca. Toccandone una si correggono dati, nota ed esito: ora e GPS restano quelli della consegna.
 
@@ -31,7 +31,7 @@ Il pulsante in alto a destra apre le impostazioni: vie del comune, copia di sicu
 - Dati solo sul telefono (IndexedDB). La foto si cancella appena l'indirizzo è confermato.
 - Escono dal telefono: il nome del comune (OpenStreetMap) e, premendo "Naviga", le coordinate della tappa (Google Maps).
 - Lettura: Tesseract.js 7.0.0 da jsDelivr, poi in copia locale. Il messaggio `ita.special-words` in console è innocuo.
-- Percorso: distanze in linea d'aria, senza sensi unici.
+- Percorso: tempi sulle strade vere, sensi unici compresi, calcolati sul telefono anche senza rete. Le velocità sono medie per tipo di strada. Fuori: traffico, ZTL, divieti di svolta. Se le strade mancano, o una tappa è a più di 500 m da una strada, l'app scrive che l'ordine è stimato in linea d'aria.
 
 **Grafica:** giallo #ffb520 con testo scuro #1f2933, fondo #f4f6f8, bordi #667085, verde #166534 e rosso #b91c1c per gli esiti, avvisi #9a3412 su #ffedd5; carattere di sistema; pulsanti alti almeno 50 px. Layout ispirato alle app da postino, senza loghi o icone altrui.
 
@@ -39,6 +39,8 @@ Il pulsante in alto a destra apre le impostazioni: vie del comune, copia di sicu
 Impostazioni → **Carica tutta la provincia di Salerno** (una volta sola, con internet). Dati: ANNCSU (Agenzia delle Entrate e Istat) e © OpenStreetMap.
 
 Per aggiornarli: scarica da anncsu.gov.it (Open data) l'indirizzario della Campania, scarica la provincia da Overpass, poi `node strumenti/provincia.mjs <INDIR.csv> <osm.json> 065 dati/salerno.json`.
+
+**Strade** (`dati/strade-salerno.bin`, circa 1 MB): si scaricano insieme alle vie; chi le vie le ha già le riceve da solo alla prima apertura con internet. Per aggiornarle: su overpass-api.de interroga `area["boundary"="administrative"]["admin_level"="6"]["name"="Salerno"]->.a; way["highway"](area.a); out body qt; >; out skel qt;` in formato json, poi `node strumenti/strade.mjs <strade.json> dati/strade-salerno.bin`.
 
 ## Cancellare le raccomandate
 Impostazioni → **Cancella raccomandate**: da consegnare, già lavorate, lavorate da più di 12 mesi, oppure tutte. Posti diversi e vie restano.
